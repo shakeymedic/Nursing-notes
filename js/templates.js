@@ -24,6 +24,7 @@ const SOURCES = {
     martha: { label: "NHS England: Martha's Rule", url: 'https://www.england.nhs.uk/patient-safety/marthas-rule/' },
     sepsis: { label: 'NICE NG253: Suspected sepsis in people aged 16 or over (2025)', url: 'https://www.nice.org.uk/guidance/ng253' },
     pu: { label: 'NHS England: Pressure ulcers - revised definition and measurement framework (2018)', url: 'https://www.england.nhs.uk/pressure-ulcers-revised-definition-and-measurement-framework/' },
+    pucat: { label: 'National Wound Care Strategy Programme: Pressure Ulcer Categorisation Tool (2024, copy on an NHS trust site)', url: 'https://www.dbth.nhs.uk/wp-content/uploads/2025/03/NWCSP-Pressure-Ulcer-Categorisation-Tool-2024.pdf' },
     must: { label: "BAPEN: 'MUST' and the online MUST calculator", url: 'https://www.bapen.org.uk/must-and-self-screening/must-calculator/' },
     iddsi: { label: 'IDDSI framework (texture-modified food and thickened drinks)', url: 'https://www.iddsi.org/' },
     headinjury: { label: 'NICE NG232: Head injury - assessment and early management (2023)', url: 'https://www.nice.org.uk/guidance/ng232' },
@@ -340,7 +341,7 @@ export const TEMPLATES = [
         blurb: 'Pressure areas and skin care, set out using aSSKINg.',
         icon: 'bandage',
         group: 'Assessments',
-        sources: ['pu', 'nmc'],
+        sources: ['pucat', 'pu', 'nmc'],
         intro: 'Record the risk score from the tool your organisation uses (for example Waterlow, Braden or PURPOSE T). This app does not calculate those scores.',
         sections: [
             {
@@ -373,6 +374,11 @@ export const TEMPLATES = [
                         const rows = Array.isArray(v.damage) ? v.damage : [];
                         const serious = rows.some((r) => /Category [234]|Unstageable|Deep tissue|Device/.test(r.finding || ''));
                         return serious ? { tone: 'amber', text: 'Category 2 or above, unstageable, deep tissue injury or device-related damage: report and refer as per your local policy (usually incident report and tissue viability).' } : null;
+                    } },
+                    { id: 'categoryAdvice', type: 'advice', compute: (v) => {
+                        const rows = Array.isArray(v.damage) ? v.damage : [];
+                        const older = rows.some((r) => /Unstageable|Deep tissue/.test(r.finding || ''));
+                        return older ? { tone: 'neutral', text: 'The 2024 national categorisation tool uses Categories 1 to 4 only, and does not list unstageable or deep tissue injury. It records a wound whose underlying structures cannot be seen as Category 3 at least. Some organisations still use the older terms: follow your local policy.' } : null;
                     } },
                     { id: 'skinActions', type: 'checks', label: 'Actions', options: [
                         'Wound care plan started or updated', 'Photograph taken as per policy', 'Reported on incident system',

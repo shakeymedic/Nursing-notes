@@ -356,7 +356,7 @@ textarea { resize: vertical; line-height: 1.45; }
 .footer { border-top: 1px solid var(--border); margin-top: 32px; background: var(--surface); }
 .footer-inner { padding-top: 18px; padding-bottom: 24px; color: var(--muted); font-size: 0.84rem; }
 .footer p { margin: 6px 0; max-width: 90ch; }
-.version { opacity: 0.8; }
+.version { opacity: 1; }
 
 /* privacy page */
 .doc { max-width: 760px; }

@@ -413,7 +413,7 @@ export const TEMPLATES = [
                     { id: 'categoryAdvice', type: 'advice', compute: (v) => {
                         const rows = Array.isArray(v.damage) ? v.damage : [];
                         const older = rows.some((r) => /Unstageable|Deep tissue/.test(r.finding || ''));
-                        return older ? { tone: 'neutral', text: 'The 2024 national categorisation tool uses Categories 1 to 4 only, and does not list unstageable or deep tissue injury. Discoloured skin with a change in texture or temperature, or pain, that fits no category: describe it fully and record it as vulnerable skin. A necrotic or full-thickness ulcer whose underlying structures cannot yet be seen: record it as at least Category 3. Some organisations still use the older terms: follow your local policy.' } : null;
+                        return older ? { tone: 'neutral', text: 'The 2024 national categorisation tool uses Categories 1 to 4 only, and does not list unstageable or deep tissue injury. It records a wound whose underlying structures cannot be seen as Category 3 at least. Some organisations still use the older terms: follow your local policy.' } : null;
                     } },
                     { id: 'skinActions', type: 'checks', label: 'Actions', options: [
                         'Wound care plan started or updated', 'Photograph taken as per policy', 'Reported on incident system',

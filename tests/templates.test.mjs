@@ -298,8 +298,7 @@ test('C08: GCS components print with the total, and deterioration restarts obser
     assert.match(advice('post-fall', 'headAdvice', { witnessed: 'Unwitnessed' }).text, /back to half-hourly .* urgent medical reassessment/);
 });
 
-test('C09: deep tissue injury is described as vulnerable skin, not Category 3', () => {
+test('C09 (not applied): the categorisation advice keeps the earlier wording', () => {
     const { text } = advice('skin', 'categoryAdvice', { damage: [{ site: 'Heels', finding: 'Deep tissue injury' }] });
-    assert.match(text, /record it as vulnerable skin/);
-    assert.match(text, /necrotic or full-thickness ulcer .* at least Category 3/i);
+    assert.match(text, /underlying structures cannot be seen as Category 3 at least/);
 });

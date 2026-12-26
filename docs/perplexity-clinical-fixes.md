@@ -69,3 +69,7 @@ Certainty covers two things: that the old wording was a problem, and that the ne
 - **Build check and unit tests:** passed, 40 of 40 (31 before). Nine new tests, one per finding, all pass, and all nine fail against the old code.
 - **Browser suite (Chromium, 109 checks):** 3 to 4 checks fail, from B04, B05 and B08. The same checks failed on every run before I edited anything (4 each time). For B08, a separate check showed the app does confirm the copy, but the test looks before it has finished. B04 worked when I repeated the steps with a pause. B05 is probably timing too (moderate certainty; not checked). I did not change these tests.
 - **Before release:** the version is still 1.1.5. The README asks for `VERSION` in `js/app.js` and `SW_VERSION` in `sw.js` to be raised together at release, so saved offline copies pick up the new wording.
+
+## Source check by Claude (26 Dec 2026)
+
+Every cited source was read before publishing. C01 to C08 match the sources (RCUK 2025 in-hospital algorithm; NICE NG253 1.6.2 and 1.6.4; RCP NEWS2 2017 and 2020 additional guidance, including Scale 2 only for hypercapnic respiratory failure confirmed on a blood gas; NICE NG255 definition of recently pregnant; RCUK ReSPECT guidance; NICE NG232 1.3.1 to 1.3.3 and 1.9.12 to 1.9.13). **C09 was not applied:** the NWCSP 2024 categorisation tool could not be opened from here, so the earlier wording is kept.

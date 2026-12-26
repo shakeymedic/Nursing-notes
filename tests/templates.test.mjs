@@ -169,6 +169,23 @@ test('B01: valid values, and unusual values in a very ill patient, are kept', ()
     }
 });
 
+test('B01b: height typed in metres is refused; unusual heights and glucose ask for a check', () => {
+    const h = field('nutrition', 'height');
+    for (const typed of ['1.65', '49.9', '301']) {
+        const r = note.checkNumber(h, typed);
+        assert.equal(r.value, '', typed);
+        assert.match(r.error, /centimetres/, typed);
+    }
+    for (const typed of ['110', '225']) assert.match(note.checkNumber(h, typed).warning, /check/, typed);
+    assert.deepEqual(note.checkNumber(h, '165'), { value: '165', error: '', warning: '' });
+    for (const id of ['deteriorating', 'post-fall']) {
+        const g = field(id, 'glucose');
+        for (const typed of ['3.9', '20.1']) assert.match(note.checkNumber(g, typed).warning, /check/, typed);
+        for (const typed of ['4', '20', '6.5']) assert.equal(note.checkNumber(g, typed).warning, '', typed);
+        assert.ok(note.checkNumber(g, '100').error);
+    }
+});
+
 test('B01: a refused number stops the copy', () => {
     assert.deepEqual(problemsIn('deteriorating', {}, { timeOfCare: '2026-10-26T14:05', numberErrors: { rr: 'Enter a number' } }), ['rr']);
 });

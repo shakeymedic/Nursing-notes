@@ -194,7 +194,7 @@ export const TEMPLATES = [
                         'Alert', 'Confusion (new)', 'Voice', 'Pain', 'Unresponsive'
                     ], score: (v) => v.acvpu ? (v.acvpu === 'Alert' ? 0 : 3) : null },
                     { id: 'temp', type: 'number', label: 'Temperature', unit: '°C', step: '0.1', min: 25, max: 45, score: (v) => num(v.temp) && tempPoints(Number(v.temp)) },
-                    { id: 'glucose', type: 'number', label: 'Capillary glucose', unit: 'mmol/L', step: '0.1' },
+                    { id: 'glucose', type: 'number', label: 'Capillary glucose', unit: 'mmol/L', step: '0.1', min: 4.0, max: 20.0, limit: [0, 99.9] },
                     { id: 'pain', type: 'number', label: 'Pain score', unit: '/10', min: 0, max: 10, limit: [0, 10] },
                     { id: 'otherObs', type: 'text', label: 'Other', hint: 'e.g. urine output, capillary refill' }
                 ]
@@ -347,7 +347,7 @@ export const TEMPLATES = [
                     { id: 'gcs', type: 'number', label: 'GCS', min: 3, max: 15, limit: [3, 15], unit: '/15' },
                     { id: 'gcsParts', type: 'text', label: 'GCS components (E, V, M)', hint: 'Always record these with the total, e.g. E4, V4, M5' },
                     { id: 'pupils', type: 'text', label: 'Pupils', hint: 'e.g. equal and reactive' },
-                    { id: 'glucose', type: 'number', label: 'Capillary glucose', unit: 'mmol/L', step: '0.1' },
+                    { id: 'glucose', type: 'number', label: 'Capillary glucose', unit: 'mmol/L', step: '0.1', min: 4.0, max: 20.0, limit: [0, 99.9] },
                     { id: 'pain', type: 'number', label: 'Pain score', unit: '/10', min: 0, max: 10, limit: [0, 10] },
                     { id: 'neuro', type: 'flag', label: 'Neurological observations started', note: 'Neurological observations started.' }
                 ]
@@ -483,7 +483,7 @@ export const TEMPLATES = [
                 fields: [
                     { id: 'weight', type: 'number', label: 'Weight', unit: 'kg', step: '0.1', min: 1, max: 400 },
                     { id: 'weightHow', type: 'choice', label: 'Weight was', options: ['Measured', 'Reported by patient', 'Estimated'] },
-                    { id: 'height', type: 'number', label: 'Height', unit: 'cm', step: '0.1', min: 40, max: 250 },
+                    { id: 'height', type: 'number', label: 'Height', unit: 'cm', step: '0.1', min: 120, max: 220, limit: [50, 300], limitMessage: 'Enter height in centimetres, for example 165.' },
                     { id: 'heightHow', type: 'choice', label: 'Height was', options: ['Measured', 'Reported by patient', 'Estimated (e.g. ulna length)'] },
                     { id: 'bmiResult', type: 'computed', label: 'BMI', compute: (v) => {
                         const b = bmi(v.weight, v.height);

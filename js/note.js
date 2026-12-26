@@ -88,7 +88,7 @@ export function checkNumber(field, typed) {
     const value = t.replace(',', '.').replace(/\.$/, '');
     const n = Number(value);
     if (!field.step && !Number.isInteger(n)) return bad('Enter a whole number.');
-    if (field.limit && (n < field.limit[0] || n > field.limit[1])) return bad(`Enter a number from ${field.limit[0]} to ${field.limit[1]}.`);
+    if (field.limit && (n < field.limit[0] || n > field.limit[1])) return bad(field.limitMessage || `Enter a number from ${field.limit[0]} to ${field.limit[1]}.`);
     return { value, error: '', warning: n < field.min || n > field.max ? 'Unusual value: please check it.' : '' };
 }
 

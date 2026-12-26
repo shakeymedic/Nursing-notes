@@ -77,15 +77,54 @@ export function renderNote(template, values, opts = {}) {
     return { text: out.join('\n'), empty: body === 0 };
 }
 
-// All free text the nurse typed, for the identifier check.
+// What was typed in a number box -> { value, error, warning }. An error means the value is not used
+// or copied; a warning only asks the nurse to check it, because very ill patients have extreme values.
+export function checkNumber(field, typed) {
+    const t = String(typed === undefined || typed === null ? '' : typed).trim();
+    const bad = (error) => ({ value: '', error, warning: '' });
+    if (t === '') return bad('');
+    if (!/^\d{1,6}(?:[.,]\d{0,2})?$/.test(t)) return bad('Enter a number only, without words, units or symbols.');
+    const value = t.replace(',', '.').replace(/\.$/, '');
+    const n = Number(value);
+    if (!field.step && !Number.isInteger(n)) return bad('Enter a whole number.');
+    if (field.limit && (n < field.limit[0] || n > field.limit[1])) return bad(`Enter a number from ${field.limit[0]} to ${field.limit[1]}.`);
+    return { value, error: '', warning: n < field.min || n > field.max ? 'Unusual value: please check it.' : '' };
+}
+
+// Answers to put right before the note is copied, as [{ id, label, message }].
+// opts: { timeOfCare, numberErrors: { fieldId: message } }
+export function findProblems(template, values, opts = {}) {
+    const out = [];
+    if (!opts.timeOfCare) out.push({ id: 'timeOfCare', label: 'Time of care', message: 'Enter the date and time of care.' });
+    const careDate = (opts.timeOfCare || '').slice(0, 10);
+    for (const f of template.sections.flatMap((s) => s.fields)) {
+        if (!isVisible(f, values)) continue;
+        const v = values[f.id];
+        let message = (opts.numberErrors && opts.numberErrors[f.id]) || '';
+        if (f.exclusive && Array.isArray(v) && v.length > 1 && v.includes(f.exclusive)) {
+            message = `"${f.exclusive}" cannot be recorded with other options. Untick whichever is wrong.`;
+        }
+        if (f.notAfterCare && v && careDate && v > careDate) message = 'This is after the time of care. Check both dates.';
+        if (f.type === 'rows' && Array.isArray(v)) {
+            v.forEach((r, i) => {
+                const gaps = f.columns.filter((c) => c.required && !hasValue(r[c.id])).map((c) => c.label.toLowerCase());
+                if (!message && gaps.length && f.columns.some((c) => hasValue(r[c.id]))) message = `Area ${i + 1}: choose the ${gaps.join(' and ')}, or remove the area.`;
+            });
+        }
+        if (!message && f.check) message = f.check(values);
+        if (message) out.push({ id: f.id, label: f.label, message });
+    }
+    return out;
+}
+
+// The free text that will be copied, as [{ id, text }], for the identifier check.
 export function freeText(template, values) {
     const parts = [];
-    for (const s of template.sections) {
-        for (const f of s.fields) {
-            const v = values[f.id];
-            if (['text', 'textarea'].includes(f.type) && typeof v === 'string') parts.push(v);
-            if (f.type === 'rows' && Array.isArray(v)) v.forEach((r) => Object.values(r).forEach((x) => typeof x === 'string' && parts.push(x)));
-        }
+    for (const f of template.sections.flatMap((s) => s.fields)) {
+        if (!isVisible(f, values)) continue;
+        const v = values[f.id];
+        if (['text', 'textarea'].includes(f.type) && typeof v === 'string') parts.push({ id: f.id, text: v });
+        if (f.type === 'rows' && Array.isArray(v)) parts.push({ id: f.id, text: v.flatMap((r) => Object.values(r)).join('\n') });
     }
-    return parts.join('\n');
+    return parts;
 }

@@ -10,7 +10,14 @@
 //   rows      repeatable small table (e.g. areas of skin damage)
 //   computed  worked out from other answers; `compute(v)` returns { text, tone } or null
 //   advice    shown on screen only, never printed; `compute(v)` returns { text, tone } or null
-// Optional on any field: showIf(v), hint, unit, note (flag text), print: false
+// Optional on any field: showIf(v), hint, unit, note (flag text), print: false,
+//   check(v)  returns a message when the answer must be put right before copying, or ''
+// Checked before a note can be copied (see findProblems in note.js)
+//   number    whole numbers unless `step` is set; outside `limit` [low, high] is impossible and is
+//             refused; outside min/max is only unusual, so it is accepted with a prompt to check
+//   checks    `exclusive`: an option such as "None" that cannot be recorded with any other
+//   date      `notAfterCare`: cannot be later than the time of care
+//   rows      column `required`: must be chosen on every row that is used
 
 import {
     news2, news2Response, bmi, weightChangePercent, daysSince, formatDate, VIP,
@@ -41,6 +48,13 @@ const PRESSURE_SITES = [
 const yes = (v, key) => v[key] === true || (Array.isArray(v[key]) && v[key].length > 0);
 const num = (x) => x !== undefined && x !== null && x !== '' && !Number.isNaN(Number(x));
 const includes = (v, key, option) => Array.isArray(v[key]) && v[key].includes(option);
+
+// A site cannot be both intact and damaged. Blanching redness is left out: the skin is still intact.
+function intactAndDamaged(v) {
+    const rows = Array.isArray(v.damage) ? v.damage : [];
+    const both = rows.filter((r) => r.finding && r.finding !== 'Blanching redness' && includes(v, 'intact', r.site)).map((r) => r.site);
+    return both.length ? `${[...new Set(both)].join(', ')}: also ticked as intact. Untick it above or change the area here. If only one side is affected, describe the other side in the notes.` : '';
+}
 
 function news2From(v) {
     return news2({
@@ -80,10 +94,10 @@ export const TEMPLATES = [
             {
                 title: 'First observations',
                 fields: [
-                    { id: 'news', type: 'number', label: 'NEWS2 score', min: 0, max: 20, hint: 'Use the Deteriorating patient note to work out NEWS2 and record escalation.' },
+                    { id: 'news', type: 'number', label: 'NEWS2 score', min: 0, max: 20, limit: [0, 20], hint: 'Use the Deteriorating patient note to work out NEWS2 and record escalation.' },
                     { id: 'newsAdvice', type: 'advice', compute: (v) => (v.news !== '' && v.news !== undefined && Number(v.news) >= 5)
                         ? { tone: 'red', text: 'NEWS2 of 5 or more needs an urgent response. Escalate and use the Deteriorating patient note.' } : null },
-                    { id: 'pain', type: 'number', label: 'Pain score', unit: '/10', min: 0, max: 10 },
+                    { id: 'pain', type: 'number', label: 'Pain score', unit: '/10', min: 0, max: 10, limit: [0, 10] },
                     { id: 'firstObsNote', type: 'text', label: 'Other observations', hint: 'e.g. capillary glucose, urinalysis' }
                 ]
             },
@@ -108,7 +122,7 @@ export const TEMPLATES = [
             {
                 title: 'Communication and support needs',
                 fields: [
-                    { id: 'comms', type: 'checks', label: 'Needs identified', options: [
+                    { id: 'comms', type: 'checks', label: 'Needs identified', exclusive: 'No additional needs identified', options: [
                         'No additional needs identified', 'Interpreter needed', 'Hearing aid(s)', 'Glasses', 'Dentures',
                         'Learning disability or autism (hospital passport / reasonable adjustments)',
                         'Dementia or memory problems', 'New confusion - delirium screen needed',
@@ -159,7 +173,7 @@ export const TEMPLATES = [
                 title: 'Observations',
                 fields: [
                     { id: 'rr', type: 'number', label: 'Respiratory rate', unit: '/min', min: 0, max: 80, score: (v) => num(v.rr) && rrPoints(Number(v.rr)) },
-                    { id: 'spo2', type: 'number', label: 'SpO2', unit: '%', min: 50, max: 100, score: (v) => num(v.spo2) && (v.spo2scale === 'Scale 2' ? spo2Scale2Points(Number(v.spo2), v.oxygen === 'Oxygen') : spo2Scale1Points(Number(v.spo2))) },
+                    { id: 'spo2', type: 'number', label: 'SpO2', unit: '%', min: 50, max: 100, limit: [0, 100], score: (v) => num(v.spo2) && (v.spo2scale === 'Scale 2' ? spo2Scale2Points(Number(v.spo2), v.oxygen === 'Oxygen') : spo2Scale1Points(Number(v.spo2))) },
                     { id: 'spo2scale', type: 'choice', label: 'SpO2 scale', options: ['Scale 1', 'Scale 2'], print: false,
                         hint: 'Scale 2 only when a clinician has set a target of 88-92% (e.g. hypercapnic respiratory failure).' },
                     { id: 'oxygen', type: 'choice', label: 'Breathing', options: ['Air', 'Oxygen'], print: false, score: (v) => v.oxygen ? (v.oxygen === 'Oxygen' ? 2 : 0) : null },
@@ -172,7 +186,7 @@ export const TEMPLATES = [
                     ], score: (v) => v.acvpu ? (v.acvpu === 'Alert' ? 0 : 3) : null },
                     { id: 'temp', type: 'number', label: 'Temperature', unit: '°C', step: '0.1', min: 25, max: 45, score: (v) => num(v.temp) && tempPoints(Number(v.temp)) },
                     { id: 'glucose', type: 'number', label: 'Capillary glucose', unit: 'mmol/L', step: '0.1' },
-                    { id: 'pain', type: 'number', label: 'Pain score', unit: '/10', min: 0, max: 10 },
+                    { id: 'pain', type: 'number', label: 'Pain score', unit: '/10', min: 0, max: 10, limit: [0, 10] },
                     { id: 'otherObs', type: 'text', label: 'Other', hint: 'e.g. urine output, capillary refill' }
                 ]
             },
@@ -200,7 +214,7 @@ export const TEMPLATES = [
                         const early = r.complete ? '' : 'Already at this level before all observations are recorded. ';
                         return { tone, text: `${early}RCP response: ${resp.response} Monitoring: ${resp.monitoring.toLowerCase()}. Follow your local escalation policy.` };
                     } },
-                    { id: 'prevNews', type: 'number', label: 'Previous NEWS2', min: 0, max: 20 },
+                    { id: 'prevNews', type: 'number', label: 'Previous NEWS2', min: 0, max: 20, limit: [0, 20] },
                     { id: 'trend', type: 'computed', label: 'Trend', compute: (v) => {
                         const r = news2From(v);
                         if (!r.complete || v.prevNews === '' || v.prevNews === undefined) return null;
@@ -290,7 +304,7 @@ export const TEMPLATES = [
                         'Neck or back pain (possible spinal injury)', 'Signs of fracture (pain, shortening, rotation, deformity)',
                         'Skin tears or bleeding'
                     ] },
-                    { id: 'injuries', type: 'checks', label: 'Injuries found', options: [
+                    { id: 'injuries', type: 'checks', label: 'Injuries found', exclusive: 'None seen', options: [
                         'None seen', 'Head injury', 'Possible fracture', 'Skin tear or wound', 'Bruising', 'New pain'
                     ] },
                     { id: 'injuryDetail', type: 'text', label: 'Injury details', showIf: (v) => Array.isArray(v.injuries) && v.injuries.some((x) => x !== 'None seen') },
@@ -309,11 +323,11 @@ export const TEMPLATES = [
             {
                 title: 'Observations after the fall',
                 fields: [
-                    { id: 'news', type: 'number', label: 'NEWS2', min: 0, max: 20 },
-                    { id: 'gcs', type: 'number', label: 'GCS', min: 3, max: 15, unit: '/15' },
+                    { id: 'news', type: 'number', label: 'NEWS2', min: 0, max: 20, limit: [0, 20] },
+                    { id: 'gcs', type: 'number', label: 'GCS', min: 3, max: 15, limit: [3, 15], unit: '/15' },
                     { id: 'pupils', type: 'text', label: 'Pupils', hint: 'e.g. equal and reactive' },
                     { id: 'glucose', type: 'number', label: 'Capillary glucose', unit: 'mmol/L', step: '0.1' },
-                    { id: 'pain', type: 'number', label: 'Pain score', unit: '/10', min: 0, max: 10 },
+                    { id: 'pain', type: 'number', label: 'Pain score', unit: '/10', min: 0, max: 10, limit: [0, 10] },
                     { id: 'neuro', type: 'flag', label: 'Neurological observations started', note: 'Neurological observations started.' }
                 ]
             },
@@ -361,11 +375,11 @@ export const TEMPLATES = [
                     { id: 'tone', type: 'flag', label: 'Darker skin tone considered: checked for warmth, coolness, swelling, hardness and colour change, not only redness',
                         note: 'Skin tone considered: checked for warmth, coolness, swelling, hardness and colour change, not only redness.' },
                     { id: 'intact', type: 'checks', label: 'Intact, no damage seen', options: PRESSURE_SITES, selectAll: true },
-                    { id: 'damage', type: 'rows', label: 'Areas of concern', addLabel: 'Add an area', columns: [
-                        { id: 'site', label: 'Site', type: 'select', options: PRESSURE_SITES.concat(['Other']) },
+                    { id: 'damage', type: 'rows', label: 'Areas of concern', addLabel: 'Add an area', check: intactAndDamaged, columns: [
+                        { id: 'site', label: 'Site', type: 'select', required: true, options: ['', ...PRESSURE_SITES, 'Other'] },
                         { id: 'side', label: 'Side', type: 'select', options: ['', 'Left', 'Right', 'Both', 'Midline'] },
-                        { id: 'finding', label: 'Finding', type: 'select', options: [
-                            'Blanching redness', 'Category 1 (non-blanching)', 'Category 2', 'Category 3', 'Category 4',
+                        { id: 'finding', label: 'Finding', type: 'select', required: true, options: [
+                            '', 'Blanching redness', 'Category 1 (non-blanching)', 'Category 2', 'Category 3', 'Category 4',
                             'Unstageable', 'Deep tissue injury', 'Device-related', 'Moisture-associated skin damage', 'Other skin damage'
                         ] },
                         { id: 'size', label: 'Size / notes', type: 'text' }
@@ -460,8 +474,11 @@ export const TEMPLATES = [
                         const c = weightChangePercent(v.prevWeight, v.weight);
                         if (c === null) return null;
                         const when = v.prevWhen ? ` since ${v.prevWhen}` : '';
-                        if (c > 0) return { tone: c >= 5 ? 'amber' : 'neutral', text: `${c}% lost${when} (${v.prevWeight} kg to ${v.weight} kg)` };
-                        if (c < 0) return { tone: 'neutral', text: `${-c}% gained${when} (${v.prevWeight} kg to ${v.weight} kg)` };
+                        // Compare before rounding, so 4.95% does not count as 5% and 0.04% is not "no change".
+                        const exact = weightChangePercent(v.prevWeight, v.weight, 6);
+                        const shown = c === 0 ? 'Less than 0.1%' : `${Math.abs(c)}%`;
+                        if (exact > 0) return { tone: exact >= 5 ? 'amber' : 'neutral', text: `${shown} lost${when} (${v.prevWeight} kg to ${v.weight} kg)` };
+                        if (exact < 0) return { tone: 'neutral', text: `${shown} gained${when} (${v.prevWeight} kg to ${v.weight} kg)` };
                         return { tone: 'neutral', text: `No change${when}` };
                     } },
                     { id: 'acute', type: 'flag', label: 'Acutely unwell and has had, or is likely to have, no nutritional intake for more than 5 days',
@@ -471,7 +488,7 @@ export const TEMPLATES = [
             {
                 title: 'MUST result',
                 fields: [
-                    { id: 'mustScore', type: 'number', label: 'MUST score', min: 0, max: 6 },
+                    { id: 'mustScore', type: 'number', label: 'MUST score', min: 0, max: 6, limit: [0, 6] },
                     { id: 'mustRisk', type: 'choice', label: 'Risk of malnutrition', options: ['Low', 'Medium', 'High'] },
                     { id: 'mustAdvice', type: 'advice', compute: (v) => v.mustRisk
                         ? { tone: v.mustRisk === 'High' ? 'amber' : 'neutral', text: 'Follow the care plan for this risk category on your MUST form or local policy.' } : null }
@@ -489,7 +506,7 @@ export const TEMPLATES = [
                     { id: 'help', type: 'choice', label: 'Help needed', options: [
                         'Independent', 'Set-up only (opening packets, positioning)', 'Prompting', 'Full assistance'
                     ] },
-                    { id: 'eatingIssues', type: 'checks', label: 'Problems', options: [
+                    { id: 'eatingIssues', type: 'checks', label: 'Problems', exclusive: 'None', options: [
                         'None', 'Poor appetite', 'Nausea or vomiting', 'Sore mouth or teeth / dentures', 'Swallowing concerns', 'Constipation or diarrhoea'
                     ] },
                     { id: 'swallowAdvice', type: 'advice', compute: (v) => includes(v, 'eatingIssues', 'Swallowing concerns')
@@ -585,7 +602,7 @@ export const TEMPLATES = [
                 title: 'Round',
                 fields: [
                     { id: 'state', type: 'choice', label: 'Patient', options: ['Awake', 'Asleep - not woken, breathing observed'] },
-                    { id: 'pain', type: 'number', label: 'Pain score', unit: '/10', min: 0, max: 10 },
+                    { id: 'pain', type: 'number', label: 'Pain score', unit: '/10', min: 0, max: 10, limit: [0, 10] },
                     { id: 'painAction', type: 'choice', label: 'Pain', options: [
                         'No pain', 'Pain relief offered or given as prescribed', 'Pain escalated'
                     ] },
@@ -623,7 +640,7 @@ export const TEMPLATES = [
                     { id: 'site', type: 'select', label: 'Site', options: ['', 'Back of hand', 'Forearm', 'Wrist', 'Antecubital fossa', 'Upper arm', 'Foot', 'Other'] },
                     { id: 'side', type: 'choice', label: 'Side', options: ['Left', 'Right'] },
                     { id: 'gauge', type: 'select', label: 'Size', options: ['', '24G (yellow)', '22G (blue)', '20G (pink)', '18G (green)', '16G (grey)', '14G (orange)'] },
-                    { id: 'inserted', type: 'date', label: 'Date inserted' },
+                    { id: 'inserted', type: 'date', label: 'Date inserted', notAfterCare: true },
                     { id: 'age', type: 'computed', label: 'In place for', compute: (v) => {
                         const d = daysSince(v.inserted, v.__now);
                         if (d === null || d < 0) return null;
@@ -678,13 +695,13 @@ export const TEMPLATES = [
                 fields: [
                     { id: 'type', type: 'choice', label: 'Type', options: ['Urethral', 'Suprapubic'] },
                     { id: 'details', type: 'text', label: 'Size and type', hint: 'e.g. 12 Ch, short-term' },
-                    { id: 'inserted', type: 'date', label: 'Date inserted' },
+                    { id: 'inserted', type: 'date', label: 'Date inserted', notAfterCare: true },
                     { id: 'age', type: 'computed', label: 'In place for', compute: (v) => {
                         const d = daysSince(v.inserted, v.__now);
                         if (d === null || d < 0) return null;
                         return { tone: 'neutral', text: `${d} day${d === 1 ? '' : 's'} (inserted ${formatDate(v.inserted)})` };
                     } },
-                    { id: 'reason', type: 'checks', label: 'Reason still needed', options: [
+                    { id: 'reason', type: 'checks', label: 'Reason still needed', exclusive: 'No clear reason - raised for removal', options: [
                         'Retention or obstruction', 'Haematuria with clots', 'After urological surgery',
                         'Accurate urine output monitoring', 'Open sacral or perineal wound with incontinence',
                         'End-of-life comfort', 'Immobility (e.g. unstable fracture)', 'Long-term catheter',
@@ -704,7 +721,7 @@ export const TEMPLATES = [
                     { id: 'urine', type: 'checks', label: 'Urine', options: [
                         'Clear, straw-coloured', 'Concentrated', 'Cloudy', 'Debris or sediment', 'Blood-stained', 'Offensive smell'
                     ] },
-                    { id: 'problems', type: 'checks', label: 'Problems', options: [
+                    { id: 'problems', type: 'checks', label: 'Problems', exclusive: 'None', options: [
                         'None', 'Fever or rigors', 'New confusion', 'Suprapubic or loin pain', 'Bypassing', 'Not draining'
                     ] }
                 ]
@@ -735,7 +752,7 @@ export const TEMPLATES = [
                 fields: [
                     { id: 'situation', type: 'textarea', label: 'Situation' },
                     { id: 'background', type: 'textarea', label: 'Background' },
-                    { id: 'news', type: 'number', label: 'Latest NEWS2', min: 0, max: 20 },
+                    { id: 'news', type: 'number', label: 'Latest NEWS2', min: 0, max: 20, limit: [0, 20] },
                     { id: 'trend', type: 'choice', label: 'Trend', options: ['Improving', 'Stable', 'Worsening'] },
                     { id: 'assessment', type: 'textarea', label: 'Assessment' },
                     { id: 'recommendation', type: 'textarea', label: 'Recommendation' }

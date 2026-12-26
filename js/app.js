@@ -2,17 +2,17 @@
 // is written to storage or sent over the network.
 
 import { TEMPLATES, SOURCES } from './templates.js';
-import { renderNote, freeText, isVisible } from './note.js';
+import { renderNote, freeText, isVisible, checkNumber, findProblems } from './note.js';
 import { findIdentifiers } from './scores.js';
 import { icon } from './icons.js';
 
-export const VERSION = '1.1.4';
+export const VERSION = '1.1.5';
 
 const GROUPS = ['Acute care', 'Assessments', 'Routine care', 'Communication'];
 const main = document.getElementById('main');
 document.getElementById('version').textContent = VERSION;
 
-// Small, non-patient preferences only: theme, the nurse's own role label, note format and
+// Small, non-patient preferences only: theme, the nurse's own role label (if asked to), note format and
 // which templates were used recently (template names, never answers).
 const prefs = {
     get(k) { try { return localStorage.getItem('nn-' + k) || ''; } catch (e) { return ''; } },
@@ -51,6 +51,31 @@ function hasAnswer(v) {
     if (v === undefined || v === null || v === false || v === '') return false;
     if (Array.isArray(v)) return v.length > 0 && v.some((r) => typeof r !== 'object' || Object.values(r).some(Boolean));
     return true;
+}
+
+// Move keyboard focus as well as the page, so Tab carries on from what is now on screen.
+function goTo(target, focusOn = target) {
+    focusOn.focus({ preventScroll: true });
+    const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    target.scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'start' });
+}
+
+// Standard keyboard pattern for a radio group: one Tab stop, and arrow keys move and select.
+function radioTabStop(buttons) {
+    const current = buttons.find((b) => b.getAttribute('aria-checked') === 'true') || buttons[0];
+    buttons.forEach((b) => { b.tabIndex = b === current ? 0 : -1; });
+}
+function radioKeys(group, buttons, select) {
+    radioTabStop(buttons);
+    group.addEventListener('keydown', (e) => {
+        const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+        const at = buttons.indexOf(e.target);
+        if (!step || at < 0) return;
+        e.preventDefault();
+        const next = buttons[(at + step + buttons.length) % buttons.length];
+        select(next);
+        next.focus();
+    });
 }
 
 function recent() {
@@ -128,15 +153,28 @@ function filterHome(q) {
 // ---------------------------------------------------------------------------------------------
 // Template screen
 // ---------------------------------------------------------------------------------------------
-let state = null; // { template, values, header, refs, sections }
+let state = null; // { template, values, header, refs, sections, numberErrors, numberWarnings, ... }
+
+// The saved role, unless it looks like an identifier (older versions saved whatever was typed).
+function savedRole() {
+    const role = prefs.get('role');
+    if (!findIdentifiers(role).length) return role;
+    prefs.set('role', '');
+    return '';
+}
 
 function renderTemplate(template) {
     document.title = `${template.title} - Nursing Notes`;
     addRecent(template.id);
     state = {
         template,
-        values: { __now: new Date() },
-        header: { timeOfCare: nowLocal(), retrospective: false, role: prefs.get('role'), format: prefs.get('format') || 'list' },
+        values: {},
+        numberErrors: {},
+        numberWarnings: {},
+        copied: '',      // the note text last copied
+        blocked: false,  // the last attempt to copy was stopped
+        idChecked: '',   // the note text confirmed as having no patient details
+        header: { timeOfCare: nowLocal(), retrospective: false, role: savedRole(), format: prefs.get('format') || 'list' },
         refs: {},
         sections: []
     };
@@ -160,7 +198,18 @@ function renderTemplate(template) {
             el('label', { class: 'field grow' },
                 el('span', { class: 'label', text: 'Your role (optional)' }),
                 el('input', { type: 'text', id: 'role', value: state.header.role, placeholder: 'e.g. Staff nurse, Band 5',
-                    oninput: (e) => { state.header.role = e.target.value; prefs.set('role', e.target.value.trim()); update(); } })
+                    oninput: (e) => {
+                        state.header.role = e.target.value;
+                        // Only the role that was ticked is remembered, so a change needs a new tick.
+                        document.getElementById('rememberRole').checked = false;
+                        prefs.set('role', '');
+                        update();
+                    } })
+            ),
+            el('label', { class: 'flag inline' },
+                el('input', { type: 'checkbox', id: 'rememberRole', checked: !!state.header.role,
+                    onchange: (e) => prefs.set('role', e.target.checked ? state.header.role.trim() : '') }),
+                el('span', { text: 'Remember my role on this device' })
             ),
             el('label', { class: 'flag inline' },
                 el('input', { type: 'checkbox', id: 'retro', onchange: (e) => { state.header.retrospective = e.target.checked; update(); } }),
@@ -174,7 +223,7 @@ function renderTemplate(template) {
     template.sections.forEach((section, i) => {
         const count = el('span', { class: 'count', 'aria-live': 'off' });
         const card = el('fieldset', { class: 'card section', id: sectionId(i) },
-            el('legend', {}, el('span', { class: 'num', text: String(i + 1) }), el('span', { text: section.title }), count));
+            el('legend', { tabindex: '-1' }, el('span', { class: 'num', text: String(i + 1) }), el('span', { text: section.title }), count));
         for (const field of section.fields) card.append(renderField(field));
         form.append(card);
         state.sections.push({ section, count });
@@ -185,21 +234,32 @@ function renderTemplate(template) {
         el('ul', {}, template.sources.map((k) => el('li', {}, el('a', { href: SOURCES[k].url, target: '_blank', rel: 'noopener', text: SOURCES[k].label }))))
     ));
 
+    const setFormat = (value) => {
+        state.header.format = value;
+        prefs.set('format', value);
+        formatBtns.forEach((b) => b.setAttribute('aria-checked', String(b.dataset.format === value)));
+        radioTabStop(formatBtns);
+        update();
+    };
     const formatBtn = (value, label, ic) => el('button', { type: 'button', role: 'radio', class: 'seg', 'data-format': value,
-        'aria-checked': String(state.header.format === value), onclick: () => {
-            state.header.format = value;
-            prefs.set('format', value);
-            document.querySelectorAll('[data-format]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.format === value)));
-            update();
-        } }, icon(ic, 15), label);
+        'aria-checked': String(state.header.format === value), onclick: () => setFormat(value) }, icon(ic, 15), label);
+    const formatBtns = [formatBtn('list', 'List', 'list'), formatBtn('paragraph', 'Paragraph', 'align-left')];
+    const formatGroup = el('div', { class: 'segmented', role: 'radiogroup', 'aria-label': 'Note layout' }, formatBtns);
+    radioKeys(formatGroup, formatBtns, (b) => setFormat(b.dataset.format));
 
     const preview = el('aside', { class: 'preview', 'aria-labelledby': 'preview-h', id: 'preview' },
         el('div', { class: 'preview-head' },
-            el('h2', { id: 'preview-h' }, icon('file-text', 18), 'Note preview'),
-            el('div', { class: 'segmented', role: 'radiogroup', 'aria-label': 'Note layout' },
-                formatBtn('list', 'List', 'list'), formatBtn('paragraph', 'Paragraph', 'align-left'))
+            el('h2', { id: 'preview-h', tabindex: '-1' }, icon('file-text', 18), 'Note preview'),
+            formatGroup
         ),
-        el('div', { id: 'idWarning', class: 'callout red', role: 'alert', hidden: true }),
+        el('div', { id: 'idWarning', class: 'callout red id-warning', tabindex: '-1', 'aria-labelledby': 'idWarningText', hidden: true },
+            el('span', { id: 'idWarningText', role: 'alert' }),
+            el('button', { type: 'button', class: 'btn secondary small', id: 'idGoTo', text: 'Go to the text', onclick: () => focusField(state.idField) }),
+            el('button', { type: 'button', class: 'btn secondary small', id: 'idCopy', text: 'No patient details: copy', onclick: () => {
+                state.idChecked = currentNote().text;
+                copyNote();
+            } })
+        ),
         el('pre', { id: 'noteText', class: 'note-text', tabindex: '0', 'aria-label': 'Note text' }),
         el('div', { class: 'preview-foot' },
             el('span', { id: 'charCount', class: 'muted' }),
@@ -214,7 +274,8 @@ function renderTemplate(template) {
     const nav = el('nav', { class: 'section-nav', 'aria-label': 'Sections' },
         template.sections.map((s, i) => el('a', { href: '#' + sectionId(i), 'data-sec': String(i), onclick: (e) => {
             e.preventDefault();
-            document.getElementById(sectionId(i)).scrollIntoView({ behavior: 'smooth', block: 'start' });
+            const card = document.getElementById(sectionId(i));
+            goTo(card, card.querySelector('legend'));
         } }, el('span', { class: 'num', text: String(i + 1) }), s.title)));
 
     main.replaceChildren(
@@ -230,7 +291,7 @@ function renderTemplate(template) {
         nav,
         el('div', { class: 'layout' }, form, preview),
         el('div', { class: 'copy-bar' },
-            el('button', { type: 'button', class: 'btn secondary', onclick: () => document.getElementById('preview').scrollIntoView({ behavior: 'smooth', block: 'start' }) },
+            el('button', { type: 'button', class: 'btn secondary', onclick: () => goTo(document.getElementById('preview'), document.getElementById('preview-h')) },
                 icon('eye', 16), 'Preview'),
             el('button', { type: 'button', class: 'btn primary wide', id: 'copyBarBtn', onclick: copyNote }, icon('copy', 16), el('span', { text: 'Copy note' }))
         )
@@ -253,6 +314,7 @@ function renderField(field) {
     const hintId = fieldDomId(field) + '-hint';
     const hint = field.hint ? el('span', { class: 'hint', id: hintId, text: field.hint }) : null;
     const describedBy = hint ? hintId : undefined;
+    const msgId = fieldDomId(field) + '-msg';
     const labelRow = (labelEl, extra) => el('div', { class: 'label-row' }, labelEl, badge, extra);
 
     switch (field.type) {
@@ -268,6 +330,9 @@ function renderField(field) {
             const group = el('div', { class: 'options', role: 'group', 'aria-labelledby': fieldDomId(field) + '-label' });
             const boxes = field.options.map((opt) => {
                 const box = el('input', { type: 'checkbox', value: opt, onchange: () => {
+                    // Ticking a finding clears "None". The reverse is left for the nurse to sort out,
+                    // so a slip on "None" never removes a finding.
+                    if (field.exclusive && box.checked && opt !== field.exclusive) boxes.find((b) => b.value === field.exclusive).checked = false;
                     setValue(field.id, boxes.filter((b) => b.checked).map((b) => b.value));
                 } });
                 group.append(el('label', { class: 'option check' }, box, el('span', { class: 'tick' }, icon('check', 14)), el('span', { text: opt })));
@@ -284,18 +349,20 @@ function renderField(field) {
 
         case 'choice': {
             const group = el('div', { class: 'options choices', role: 'radiogroup', 'aria-labelledby': fieldDomId(field) + '-label' });
+            const select = (next) => {
+                buttons.forEach((x) => x.setAttribute('aria-checked', String(x.dataset.value === next)));
+                radioTabStop(buttons);
+                setValue(field.id, next);
+            };
             const buttons = field.options.map((opt, i) => {
                 const b = el('button', { type: 'button', class: 'option choice', role: 'radio', 'aria-checked': 'false', 'data-value': opt,
-                    onclick: () => {
-                        const next = state.values[field.id] === opt ? '' : opt; // tap again to clear
-                        buttons.forEach((x) => x.setAttribute('aria-checked', String(x.dataset.value === next)));
-                        setValue(field.id, next);
-                    } },
+                    onclick: () => select(state.values[field.id] === opt ? '' : opt) }, // tap again to clear
                 el('span', { class: 'opt-main', text: opt }),
                 field.optionHints ? el('small', { text: field.optionHints[i] }) : null);
                 group.append(b);
                 return b;
             });
+            radioKeys(group, buttons, (b) => select(b.dataset.value));
             add(labelRow(el('span', { class: 'label', id: fieldDomId(field) + '-label', text: field.label })), hint, group);
             break;
         }
@@ -319,8 +386,15 @@ function renderField(field) {
             const input = el('input', {
                 type: field.type === 'number' ? 'text' : field.type,
                 inputmode: field.type === 'number' ? 'decimal' : undefined,
-                id: fieldDomId(field), 'aria-describedby': describedBy,
-                oninput: (e) => setValue(field.id, field.type === 'number' ? cleanNumber(e.target.value) : e.target.value)
+                id: fieldDomId(field), 'aria-describedby': [describedBy, msgId].filter(Boolean).join(' '),
+                oninput: (e) => {
+                    if (field.type !== 'number') { setValue(field.id, e.target.value); return; }
+                    const { value, error, warning } = checkNumber(field, e.target.value);
+                    state.numberErrors[field.id] = error;
+                    state.numberWarnings[field.id] = warning;
+                    input.setAttribute('aria-invalid', String(!!error));
+                    setValue(field.id, value);
+                }
             });
             add(labelRow(el('label', { class: 'label', for: fieldDomId(field), text: field.label })),
                 el('div', { class: 'input-unit' + (field.type === 'number' ? ' number' : '') }, input, field.unit ? el('span', { class: 'unit', text: field.unit }) : null),
@@ -343,8 +417,8 @@ function renderField(field) {
                     field.columns.map((c) => el('label', { class: 'field' },
                         el('span', { class: 'label small', text: c.label }),
                         c.type === 'select'
-                            ? el('select', { onchange: (e) => { row[c.id] = e.target.value; update(); } },
-                                c.options.map((o) => el('option', { value: o, text: o || '-', selected: row[c.id] === o })))
+                            ? el('select', { required: c.required, onchange: (e) => { row[c.id] = e.target.value; update(); } },
+                                c.options.map((o) => el('option', { value: o, text: o || (c.required ? 'Choose…' : '-'), selected: row[c.id] === o })))
                             : el('input', { type: 'text', value: row[c.id] || '', oninput: (e) => { row[c.id] = e.target.value; update(); } })
                     )),
                     el('button', { type: 'button', class: 'icon-btn small', 'aria-label': `Remove area ${idx + 1}`, onclick: () => {
@@ -374,22 +448,46 @@ function renderField(field) {
             add(el('p', { class: 'callout', id: fieldDomId(field), 'aria-live': 'polite' }, icon('info', 18), el('span', {})));
             break;
     }
+    const msg = el('p', { class: 'field-msg', id: msgId, hidden: true });
+    state.refs[field.id].msg = msg;
+    add(msg);
     return wrap;
 }
 
-function cleanNumber(s) {
-    const t = String(s).replace(',', '.').trim();
-    return t === '' || Number.isNaN(Number(t)) ? '' : t;
+function currentNote() {
+    const { template, values, header } = state;
+    return renderNote(template, values, {
+        timeOfCare: header.timeOfCare, retrospective: header.retrospective, role: header.role.trim(), format: header.format
+    });
+}
+
+function currentProblems() {
+    return findProblems(state.template, state.values, { timeOfCare: state.header.timeOfCare, numberErrors: state.numberErrors });
+}
+
+function focusField(id) {
+    const ref = state.refs[id];
+    const target = ref ? (ref.wrap.querySelector('select:invalid') || ref.wrap.querySelector('input, select, textarea') || ref.wrap.querySelector('button'))
+        : document.getElementById(id);
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: 'center' });
 }
 
 // Re-evaluate visibility, worked-out values and the note after every change.
 function update() {
     const { template, values, header, refs } = state;
-    values.__now = new Date();
+    // Ages are worked out at the time of care, which may be days before the note is written.
+    values.__now = header.timeOfCare ? new Date(header.timeOfCare) : null;
+    const problems = currentProblems();
 
-    for (const { field, wrap, badge } of Object.values(refs)) {
+    for (const { field, wrap, badge, msg } of Object.values(refs)) {
         const visible = isVisible(field, values);
         wrap.hidden = !visible;
+        const problem = problems.find((p) => p.id === field.id);
+        const message = problem ? problem.message : state.numberWarnings[field.id] || '';
+        msg.textContent = message;
+        msg.hidden = !message;
+        msg.classList.toggle('error', !!problem);
         if (badge) {
             const pts = visible ? field.score(values) : null;
             const show = typeof pts === 'number';
@@ -428,18 +526,35 @@ function update() {
         if (link) link.classList.toggle('done', n > 0);
     });
 
-    const { text, empty } = renderNote(template, values, {
-        timeOfCare: header.timeOfCare, retrospective: header.retrospective, role: header.role.trim(), format: header.format
-    });
+    const { text, empty } = currentNote();
     const pre = document.getElementById('noteText');
     pre.textContent = empty ? text + '\n\nFill in the form and your note builds here.' : text;
     pre.dataset.empty = String(empty);
     document.getElementById('charCount').textContent = empty ? '' : `${text.length} characters`;
 
-    const ids = findIdentifiers(freeText(template, values) + '\n' + header.role);
-    const warn = document.getElementById('idWarning');
-    warn.hidden = ids.length === 0;
-    warn.textContent = ids.length ? `This looks like it may contain ${ids.join(', ')}. Please remove patient details before copying.` : '';
+    const typed = freeText(template, values).concat({ id: 'role', text: header.role });
+    const ids = findIdentifiers(typed.map((t) => t.text).join('\n'));
+    const found = typed.find((t) => findIdentifiers(t.text).length);
+    state.idField = found ? found.id : 'role';
+    document.getElementById('idWarning').hidden = ids.length === 0;
+    document.getElementById('idWarningText').textContent = ids.length ? `This looks like it may contain ${ids.join(', ')}. Please remove patient details before copying.` : '';
+    const remember = document.getElementById('rememberRole');
+    remember.disabled = !header.role.trim() || findIdentifiers(header.role).length > 0;
+
+    if (state.copied && state.copied !== text) {
+        state.copied = '';
+        resetCopyLabels();
+        setStatus('Changed since copy. Copy the note again.', 'amber');
+    } else if (state.blocked) {
+        state.blocked = false;
+        setStatus('');
+    }
+}
+
+function setStatus(message, tone = '') {
+    const status = document.getElementById('copyStatus');
+    status.textContent = message;
+    status.dataset.tone = tone;
 }
 
 function setBtnLabel(id, label) {
@@ -447,13 +562,31 @@ function setBtnLabel(id, label) {
     if (b) b.querySelector('span').textContent = label;
 }
 
+let labelTimer = 0;
+function resetCopyLabels() {
+    clearTimeout(labelTimer);
+    ['copyBtn', 'copyBarBtn'].forEach((id) => setBtnLabel(id, 'Copy note'));
+}
+
 async function copyNote() {
-    const { template, values, header } = state;
-    const { text, empty } = renderNote(template, values, {
-        timeOfCare: header.timeOfCare, retrospective: header.retrospective, role: header.role.trim(), format: header.format
-    });
-    const status = document.getElementById('copyStatus');
-    if (empty) { status.textContent = 'Nothing to copy yet: fill in the form first.'; return; }
+    const own = state;
+    const { text, empty } = currentNote();
+    const [problem] = currentProblems();
+    if (problem) {
+        own.blocked = true;
+        setStatus(`Not copied. ${problem.label}: ${problem.message}`, 'amber');
+        focusField(problem.id);
+        return;
+    }
+    if (empty) { own.blocked = true; setStatus('Nothing to copy yet: fill in the form first.', 'amber'); return; }
+    const warn = document.getElementById('idWarning');
+    if (!warn.hidden && own.idChecked !== text) {
+        own.blocked = true;
+        setStatus('Not copied. Check the warning about patient details.', 'amber');
+        warn.focus({ preventScroll: true });
+        warn.scrollIntoView({ block: 'center' });
+        return;
+    }
     let ok = false;
     try {
         await navigator.clipboard.writeText(text);
@@ -467,10 +600,14 @@ async function copyNote() {
         sel.addRange(range);
         try { ok = document.execCommand('copy'); } catch (e2) { ok = false; }
     }
-    status.textContent = ok ? 'Copied. Paste it into the record and check it before saving.' : 'Could not copy automatically. The note is selected: copy it by hand.';
+    if (state !== own) return; // cleared or left while copying
+    if (currentNote().text !== text) { setStatus('Changed since copy. Copy the note again.', 'amber'); return; }
+    setStatus(ok ? 'Copied. Paste it into the record and check it before saving.' : 'Could not copy automatically. The note is selected: copy it by hand.', ok ? '' : 'amber');
     if (ok) {
+        own.copied = text;
+        resetCopyLabels();
         ['copyBtn', 'copyBarBtn'].forEach((id) => setBtnLabel(id, 'Copied'));
-        setTimeout(() => ['copyBtn', 'copyBarBtn'].forEach((id) => setBtnLabel(id, 'Copy note')), 2000);
+        labelTimer = setTimeout(resetCopyLabels, 2000);
     }
 }
 
@@ -483,7 +620,7 @@ function clearForm() {
         return;
     }
     renderTemplate(state.template);
-    document.getElementById('copyStatus').textContent = 'Cleared.';
+    setStatus('Cleared.');
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -497,10 +634,45 @@ function route() {
     window.scrollTo(0, 0);
 }
 
-window.addEventListener('hashchange', route);
+function hasDraft() {
+    return !!state && (Object.entries(state.values).some(([k, v]) => k !== '__now' && hasAnswer(v)) || Object.values(state.numberErrors).some(Boolean));
+}
+
+// Answers are never saved, so ask before Back, Forward or a link throws an unfinished note away.
+// Built into the page because browsers can block confirm() when the app is shown inside another site.
+let leavingTo = '';
+const leaveDialog = el('dialog', { class: 'leave', 'aria-labelledby': 'leave-h', 'aria-describedby': 'leave-p' },
+    el('h2', { id: 'leave-h', text: 'Discard this note?' }),
+    el('p', { id: 'leave-p', text: 'This note is not saved. If you leave, what you have entered will be lost.' }),
+    el('div', { class: 'preview-actions' },
+        el('button', { type: 'button', class: 'btn secondary', id: 'discardBtn', text: 'Discard note', onclick: () => {
+            leaveDialog.close();
+            state = null;
+            location.hash = leavingTo;
+        } }),
+        el('button', { type: 'button', class: 'btn primary', id: 'keepBtn', autofocus: true, text: 'Keep writing', onclick: () => leaveDialog.close() })
+    )
+);
+document.body.append(leaveDialog);
+
+window.addEventListener('hashchange', () => {
+    if (!hasDraft()) { route(); return; }
+    const here = '#t/' + state.template.id;
+    if (location.hash === here) return; // came straight back: the note is still on screen
+    leavingTo = location.hash;
+    history.pushState(null, '', here);
+    if (!leaveDialog.open) leaveDialog.showModal();
+});
+
+// "Skip to content" moves focus without changing the address, which would leave the note.
+document.querySelector('.skip').addEventListener('click', (e) => {
+    e.preventDefault();
+    main.focus();
+});
+
 window.addEventListener('beforeunload', (e) => {
     // Warn before losing an unfinished note (answers are never saved).
-    if (state && Object.entries(state.values).some(([k, v]) => k !== '__now' && hasAnswer(v))) {
+    if (hasDraft()) {
         e.preventDefault();
         e.returnValue = '';
     }

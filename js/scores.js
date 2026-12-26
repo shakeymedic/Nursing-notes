@@ -129,20 +129,22 @@ export function bmi(weightKg, heightCm) {
 }
 
 // Positive = weight lost, negative = weight gained, as a percentage of the earlier weight.
-export function weightChangePercent(previousKg, nowKg) {
+// Rounded to 1 decimal place for display; ask for more places before comparing with a threshold.
+export function weightChangePercent(previousKg, nowKg, places = 1) {
     if (!has(previousKg) || !has(nowKg)) return null;
     const p = Number(previousKg);
     const n = Number(nowKg);
     if (p <= 0 || n <= 0) return null;
-    return Math.round(((p - n) / p) * 1000) / 10;
+    const scale = 10 ** places;
+    return Math.round(((p - n) / p) * 100 * scale) / scale;
 }
 
 // ---------------------------------------------------------------------------------------------
 // Dates
 // ---------------------------------------------------------------------------------------------
-// Whole calendar days between an ISO date (yyyy-mm-dd) and a reference Date.
+// Whole calendar days between an ISO date (yyyy-mm-dd) and a reference Date (null = not known).
 export function daysSince(isoDate, now = new Date()) {
-    if (!isoDate || !/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return null;
+    if (!now || !isoDate || !/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return null;
     const [y, m, d] = isoDate.split('-').map(Number);
     const start = Date.UTC(y, m - 1, d);
     const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());

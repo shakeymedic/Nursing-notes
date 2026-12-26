@@ -49,6 +49,8 @@ test('BMI and weight change', () => {
     assert.equal(weightChangePercent(80, 72), 10);
     assert.equal(weightChangePercent(70, 73.5), -5);
     assert.equal(weightChangePercent(0, 70), null);
+    assert.equal(weightChangePercent(101, 96), 5);
+    assert.equal(weightChangePercent(101, 96, 6), 4.950495);
 });
 
 test('dates', () => {
@@ -57,6 +59,7 @@ test('dates', () => {
     // across the October clock change
     assert.equal(daysSince('2026-10-24', new Date(2026, 9, 27, 1, 0)), 3);
     assert.equal(daysSince('bad'), null);
+    assert.equal(daysSince('2026-10-24', null), null);
     assert.equal(formatDateTime('2026-10-26T14:05'), '26/10/2026 14:05');
 });
 

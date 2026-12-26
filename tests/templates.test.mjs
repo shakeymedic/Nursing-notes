@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { TEMPLATES, SOURCES } from '../js/templates.js';
-import { renderNote, fieldLines } from '../js/note.js';
+import * as note from '../js/note.js';
+
+const { renderNote, fieldLines } = note;
 
 const TYPES = new Set(['flag', 'checks', 'choice', 'select', 'text', 'number', 'date', 'time', 'textarea', 'rows', 'computed', 'advice']);
 
@@ -136,4 +138,84 @@ test('post-fall head injury advice', () => {
     const f = t.sections[1].fields.find((x) => x.id === 'headAdvice');
     assert.equal(f.compute({ witnessed: 'Witnessed', injuries: ['None seen'] }), null);
     assert.match(f.compute({ witnessed: 'Unwitnessed' }).text, /NG232/);
+});
+
+// ---- Checks before copying ----
+const template = (id) => TEMPLATES.find((x) => x.id === id);
+const field = (id, fieldId) => template(id).sections.flatMap((s) => s.fields).find((f) => f.id === fieldId);
+const problemsIn = (id, values, opts = { timeOfCare: '2026-10-26T14:05' }) => note.findProblems(template(id), values, opts).map((p) => p.id);
+
+test('B01: impossible or non-numeric values are refused with a message', () => {
+    for (const [id, fieldId, typed] of [
+        ['deteriorating', 'spo2', '198'], ['deteriorating', 'rr', 'twenty'], ['deteriorating', 'rr', '16.5'], ['deteriorating', 'hr', '-80'],
+        ['deteriorating', 'hr', '1e2'], ['deteriorating', 'pain', '6/10'], ['deteriorating', 'prevNews', '21'],
+        ['post-fall', 'gcs', '17'], ['post-fall', 'gcs', '2'], ['nutrition', 'mustScore', '7'], ['nutrition', 'fluids', '1,500']
+    ]) {
+        const r = note.checkNumber(field(id, fieldId), typed);
+        assert.equal(r.value, '', `${fieldId} ${typed}`);
+        assert.ok(r.error, `${fieldId} ${typed}`);
+    }
+});
+
+test('B01: valid values, and unusual values in a very ill patient, are kept', () => {
+    assert.deepEqual(note.checkNumber(field('deteriorating', 'temp'), ' 37,5 '), { value: '37.5', error: '', warning: '' });
+    assert.deepEqual(note.checkNumber(field('deteriorating', 'spo2'), '100'), { value: '100', error: '', warning: '' });
+    assert.deepEqual(note.checkNumber(field('deteriorating', 'spo2'), ''), { value: '', error: '', warning: '' });
+    for (const [fieldId, typed] of [['spo2', '45'], ['sbp', '25'], ['hr', '260'], ['temp', '24.5']]) {
+        const r = note.checkNumber(field('deteriorating', fieldId), typed);
+        assert.equal(r.value, typed);
+        assert.equal(r.error, '');
+        assert.match(r.warning, /check/);
+    }
+});
+
+test('B01: a refused number stops the copy', () => {
+    assert.deepEqual(problemsIn('deteriorating', {}, { timeOfCare: '2026-10-26T14:05', numberErrors: { rr: 'Enter a number' } }), ['rr']);
+});
+
+test('B02: skin rows start blank and must be complete once used', () => {
+    const cols = field('skin', 'damage').columns;
+    for (const id of ['site', 'finding']) assert.equal(cols.find((c) => c.id === id).options[0], '');
+    assert.deepEqual(problemsIn('skin', { damage: [{}] }), []);
+    assert.deepEqual(problemsIn('skin', { damage: [{ size: '2 cm' }] }), ['damage']);
+    assert.deepEqual(problemsIn('skin', { damage: [{ finding: 'Category 2' }] }), ['damage']);
+    assert.deepEqual(problemsIn('skin', { damage: [{ site: 'Back of head', finding: 'Blanching redness' }] }), []);
+});
+
+test('B03: contradictory findings stop the copy', () => {
+    assert.deepEqual(problemsIn('post-fall', { injuries: ['None seen', 'Head injury'] }), ['injuries']);
+    assert.deepEqual(problemsIn('post-fall', { injuries: ['None seen'] }), []);
+    assert.deepEqual(problemsIn('nutrition', { eatingIssues: ['None', 'Poor appetite'] }), ['eatingIssues']);
+    assert.deepEqual(problemsIn('catheter', { problems: ['None', 'Bypassing'] }), ['problems']);
+    const damage = [{ site: 'Sacrum', finding: 'Category 2' }];
+    assert.deepEqual(problemsIn('skin', { intact: ['Sacrum', 'Heels'], damage }), ['damage']);
+    assert.deepEqual(problemsIn('skin', { intact: ['Heels'], damage }), []);
+    // every exclusive option must be a real option
+    for (const f of TEMPLATES.flatMap((t) => t.sections).flatMap((s) => s.fields)) if (f.exclusive) assert.ok(f.options.includes(f.exclusive), f.id);
+});
+
+test('B04: a device put in after the time of care stops the copy', () => {
+    for (const id of ['cannula', 'catheter']) {
+        assert.deepEqual(problemsIn(id, { inserted: '2026-10-27' }), ['inserted']);
+        assert.deepEqual(problemsIn(id, { inserted: '2026-10-26' }), []);
+    }
+});
+
+test('B06: hidden text is not checked for identifiers, because it is not copied', () => {
+    const typed = (values) => note.freeText(template('first-contact'), values);
+    assert.deepEqual(typed({ allergy: 'No known allergies', allergyDetail: 'DOB 1/1/50' }), []);
+    assert.deepEqual(typed({ allergy: 'Allergies recorded (below)', allergyDetail: 'penicillin' }), [{ id: 'allergyDetail', text: 'penicillin' }]);
+});
+
+test('B09: a note needs a time of care', () => {
+    assert.deepEqual(problemsIn('comfort', { state: 'Awake' }, { timeOfCare: '' }), ['timeOfCare']);
+});
+
+test('C14: weight change is compared before it is rounded', () => {
+    const change = (prevWeight, weight) => field('nutrition', 'change').compute({ prevWeight, weight });
+    assert.equal(change('101', '96').tone, 'neutral');  // 4.95%
+    assert.equal(change('100', '95').tone, 'amber');    // exactly 5%
+    assert.match(change('250', '249.9').text, /^Less than 0\.1% lost/);
+    assert.match(change('249.9', '250').text, /^Less than 0\.1% gained/);
+    assert.match(change('70', '70').text, /^No change/);
 });

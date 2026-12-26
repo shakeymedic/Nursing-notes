@@ -1,6 +1,6 @@
 // sw.js - Nursing Notes offline support. Bump SW_VERSION on every release.
 // Only the app's own files are cached. The app never sends or stores patient details.
-const SW_VERSION = 'nn-v1.1.4';
+const SW_VERSION = 'nn-v1.1.5';
 const STATIC_ASSETS = [
     './',
     './index.html',
@@ -30,13 +30,16 @@ self.addEventListener('install', (event) => {
     );
 });
 
+// Delete this app's older caches only: other apps may share the origin.
 self.addEventListener('activate', (event) => {
     event.waitUntil(
         caches.keys()
-            .then((keys) => Promise.all(keys.filter((k) => k !== SW_VERSION).map((k) => caches.delete(k))))
+            .then((keys) => Promise.all(keys.filter((k) => k.startsWith('nn-v') && k !== SW_VERSION).map((k) => caches.delete(k))))
             .then(() => self.clients.claim())
     );
 });
+
+const isAppFile = (url) => STATIC_ASSETS.some((u) => new URL(u, self.registration.scope).href === url.origin + url.pathname);
 
 // Network first (so updates arrive), falling back to the cache when offline or slow.
 self.addEventListener('fetch', (event) => {
@@ -53,6 +56,11 @@ self.addEventListener('fetch', (event) => {
                 fetch(req),
                 new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 4000))
             ]);
+            if (res && res.status >= 500 && isAppFile(url)) {
+                // The host is failing: use the working offline copy rather than its error page.
+                const saved = await cache.match(req, { ignoreSearch: true });
+                if (saved) return saved;
+            }
             if (res && (res.ok || res.type === 'opaque')) cache.put(req, res.clone());
             return res;
         } catch (e) {

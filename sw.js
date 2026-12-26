@@ -1,6 +1,6 @@
 // sw.js - Nursing Notes offline support. Bump SW_VERSION on every release.
 // Only the app's own files are cached. The app never sends or stores patient details.
-const SW_VERSION = 'nn-v1.1.5';
+const SW_VERSION = 'nn-v1.1.6';
 const STATIC_ASSETS = [
     './',
     './index.html',
@@ -42,6 +42,8 @@ self.addEventListener('activate', (event) => {
 const isAppFile = (url) => STATIC_ASSETS.some((u) => new URL(u, self.registration.scope).href === url.origin + url.pathname);
 
 // Network first (so updates arrive), falling back to the cache when offline or slow.
+// The app loads in steps, so after one 4 second wait the next files get a short wait, not 4 seconds each.
+let slowUntil = 0;
 self.addEventListener('fetch', (event) => {
     const req = event.request;
     if (req.method !== 'GET') return;
@@ -51,10 +53,11 @@ self.addEventListener('fetch', (event) => {
 
     event.respondWith((async () => {
         const cache = await caches.open(SW_VERSION);
+        const wait = isAppFile(url) && Date.now() < slowUntil ? 300 : 4000;
         try {
             const res = await Promise.race([
                 fetch(req),
-                new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 4000))
+                new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), wait))
             ]);
             if (res && res.status >= 500 && isAppFile(url)) {
                 // The host is failing: use the working offline copy rather than its error page.
@@ -64,6 +67,7 @@ self.addEventListener('fetch', (event) => {
             if (res && (res.ok || res.type === 'opaque')) cache.put(req, res.clone());
             return res;
         } catch (e) {
+            if (e.message === 'timeout' && wait === 4000) slowUntil = Date.now() + 30000;
             const cached = await cache.match(req, { ignoreSearch: sameOrigin });
             if (cached) return cached;
             if (req.mode === 'navigate') return cache.match('./index.html');

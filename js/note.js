@@ -64,7 +64,8 @@ export function renderNote(template, values, opts = {}) {
             const parts = [];
             for (const l of lines) {
                 const t = l.trim().replace(/^\* /, '');
-                if (l.startsWith('  ') && parts.length) parts[parts.length - 1] += (parts[parts.length - 1].endsWith(':') ? ' ' : ', ') + t;
+                if (!t) continue; // a blank line in the typed text
+                if (l.startsWith('  ') && parts.length) parts[parts.length - 1] += (/[.:;,!?]$/.test(parts[parts.length - 1]) ? ' ' : ', ') + t;
                 else parts.push(t);
             }
             out.push('', `${section.title}: ${parts.map((x) => x.replace(/[.:]$/, '')).join('; ')}.`);
@@ -124,7 +125,7 @@ export function freeText(template, values) {
         if (!isVisible(f, values)) continue;
         const v = values[f.id];
         if (['text', 'textarea'].includes(f.type) && typeof v === 'string') parts.push({ id: f.id, text: v });
-        if (f.type === 'rows' && Array.isArray(v)) parts.push({ id: f.id, text: v.flatMap((r) => Object.values(r)).join('\n') });
+        if (f.type === 'rows' && Array.isArray(v)) parts.push(...v.flatMap((r) => Object.values(r)).map((text) => ({ id: f.id, text })));
     }
     return parts;
 }

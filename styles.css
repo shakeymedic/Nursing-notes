@@ -389,9 +389,19 @@ textarea { resize: vertical; line-height: 1.45; }
 }
 
 @media print {
+    /* Browsers leave out the dark background, so print dark text whatever the theme. */
+    :root, :root[data-theme="dark"], :root:not([data-theme="light"]) {
+        --bg: #ffffff; --surface: #ffffff; --surface-2: #ffffff; --text: #17222d; --muted: #556472; --border: #dfe5eb; --brand: #005eb8;
+        --red-bg: #fdecec; --red-text: #8a1424; --red-border: #d5281b; --green-text: #0b5c33; --amber-text: #6b4500;
+        color-scheme: light;
+    }
     .appbar, .privacy-strip, .footer, .note-form, .copy-bar, .back, .section-nav, .preview-actions, .segmented { display: none !important; }
+    .layout { display: block; } /* no empty form column beside the note on landscape paper */
     .preview { box-shadow: none; border: 0; }
 }
 @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; transition: none !important; } }
 
 main:focus, main:focus-visible { outline: none; }
+
+/* Keep the control in use clear of the copy bar, which is only there on narrow screens. */
+@media (max-width: 959.98px) { html { scroll-padding-bottom: 84px; } }

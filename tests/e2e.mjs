@@ -11,13 +11,18 @@ const root = new URL('..', import.meta.url).pathname;
 const csp = readFileSync(join(root, 'netlify.toml'), 'utf8').match(/Content-Security-Policy = "([^"]+)"/)[1];
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
 const failing = new Set(); // paths that answer 503, to act out a hosting fault
-const server = createServer((req, res) => {
+let delay = 0;             // milliseconds before each answer
+let served = 0;            // sent as a header, to tell a fresh answer from a saved one
+let hanging = false;       // accept requests but never answer, to act out a very poor signal
+const server = createServer(async (req, res) => {
     let p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+    if (hanging) return;
+    if (delay) await new Promise((done) => setTimeout(done, delay));
     if (failing.has(p)) { res.writeHead(503); return res.end('unavailable'); }
     if (p.endsWith('/')) p += 'index.html';
     const f = join(root, p);
     if (!existsSync(f) || !statSync(f).isFile()) { res.writeHead(404); return res.end(); }
-    res.writeHead(200, { 'Content-Type': types[extname(f)] || 'application/octet-stream', 'Content-Security-Policy': csp });
+    res.writeHead(200, { 'Content-Type': types[extname(f)] || 'application/octet-stream', 'Content-Security-Policy': csp, 'X-Served': String(++served) });
     res.end(readFileSync(f));
 }).listen(0);
 const base = `http://localhost:${server.address().port}/`;
@@ -329,7 +334,171 @@ await fault('B14', DESKTOP, async (page) => {
     }
 });
 
+// ---------------------------------------------------------------------------------------------
+// Faults from docs/perplexity-e2e-findings.md (same numbers).
+// ---------------------------------------------------------------------------------------------
+// Fully on screen, and not underneath the sticky copy bar.
+const onScreen = (page, selector) => page.evaluate((s) => {
+    const box = document.querySelector(s).getBoundingClientRect();
+    const bar = document.querySelector('.copy-bar').getBoundingClientRect();
+    return box.height > 0 && box.top >= 0 && box.bottom <= (bar.height ? Math.min(bar.top, innerHeight) : innerHeight) + 1;
+}, selector);
+
+await fault('E01 to E03', PHONE, async (page) => {
+    await open(page, 'comfort');
+    await page.click('#copyBarBtn');
+    check(/Nothing to copy/.test(await page.textContent('#copyStatus')) && await onScreen(page, '#copyStatus'), 'E01: an empty copy says why on screen');
+    await page.click('[data-field="state"] >> text=Awake');
+    await page.evaluate(() => { navigator.clipboard.writeText = () => Promise.reject(new Error('blocked')); document.execCommand = () => false; });
+    await page.click('#copyBarBtn');
+    check(await until(page, () => /by hand/.test(document.querySelector('#copyStatus').textContent)) && await onScreen(page, '#copyStatus'), 'E02: a blocked copy says so on screen');
+    await page.fill('#timeOfCare', '');
+    await page.click('#copyBarBtn');
+    check(await page.isVisible('#timeOfCare-msg') && await onScreen(page, '#timeOfCare-msg'), 'E03: a missing time is explained next to the box');
+    await page.click('text=Now');
+    check(!(await page.isVisible('#timeOfCare-msg')), 'E03: the message goes once there is a time');
+});
+
+await fault('E04', PHONE, async (page) => {
+    for (const [id, field, keys, whole] of [['deteriorating', 'escTime', '14', '14:10'], ['cannula', 'inserted', '03', '2025-01-03']]) {
+        await open(page, id);
+        await page.click(id === 'cannula' ? '[data-field="side"] >> text=Left' : '[data-field="oxygen"] >> text=Air');
+        await page.evaluate(() => navigator.clipboard.writeText('before'));
+        await page.focus(`#f-${field}`);
+        await page.keyboard.type(keys);
+        await page.click('#copyBarBtn');
+        await page.waitForTimeout(100);
+        check(await clipboard(page) === 'before' && await focused(page) === `f-${field}`, `E04: a half-typed ${field} is not left out of the copy`);
+        check(await page.isVisible(`#f-${field}-msg.error`), `E04: the half-typed ${field} is explained`);
+        await page.fill(`#f-${field}`, whole);
+        check(!(await page.isVisible(`#f-${field}-msg`)), `E04: a finished ${field} is accepted`);
+    }
+    // leaving with the cursor still in a half-typed box must not raise an error
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await open(page, 'cannula');
+    await page.focus('#f-inserted');
+    await page.keyboard.type('03');
+    await page.evaluate(() => { location.hash = ''; });
+    await page.waitForSelector('.hero');
+    check(errors.length === 0, `E04: leaving a half-typed date is clean ${errors.join(' | ')}`);
+});
+
+await fault('E06 and E07', PHONE, async (page) => {
+    await open(page, 'handover');
+    await page.fill('#f-situation', 'Near Miss');
+    await page.fill('#f-background', 'Known asthma');
+    check(!(await page.isVisible('#idWarning')), 'E06: words in two boxes are not joined into a name');
+    await open(page, 'skin');
+    await page.click('text=+ Add an area');
+    await page.locator('.row-item input').fill('Mrs Jones, 2 cm');
+    await page.click('#idGoTo');
+    check(await page.evaluate(() => document.activeElement.value) === 'Mrs Jones, 2 cm', 'E07: goes to the flagged text in a skin area');
+});
+
+await fault('E09', PHONE, async (page) => {
+    await open(page, 'handover');
+    await page.fill('#f-situation', '   ');
+    check(await page.textContent('#sec-1 .count') === '', 'E09: spaces are not counted as an answer');
+    await page.click('.back');
+    check(await page.locator('.hero').waitFor().then(() => true, () => false), 'E09: spaces alone do not ask to discard');
+});
+
+await fault('E10', PHONE, async (page) => {
+    await page.goto(base + 'privacy.html');
+    await page.goto(base);
+    await page.click('text=Handover (SBAR)');
+    await page.fill('#f-situation', 'x');
+    await page.goBack();
+    await page.click('#discardBtn');
+    await page.waitForSelector('.hero');
+    await page.goBack();
+    check(await until(page, () => location.pathname.endsWith('privacy.html')), 'E10: Back after discarding does not reopen the note');
+});
+
+await fault('E11', PHONE, async (page) => {
+    await page.goto(base);
+    await page.waitForFunction(() => navigator.serviceWorker.controller);
+    hanging = true;
+    const start = Date.now();
+    try {
+        await page.reload({ waitUntil: 'commit', timeout: 20000 });
+        await page.waitForSelector('.template-card', { timeout: 20000 });
+    } finally { hanging = false; }
+    check(Date.now() - start < 8000, `E11: the saved copy opens on a very poor signal (${((Date.now() - start) / 1000).toFixed(1)} s)`);
+});
+
+await fault('E11 (good signal)', PHONE, async (page) => {
+    await page.goto(base);
+    await page.waitForFunction(() => navigator.serviceWorker.controller);
+    const get = () => page.evaluate(() => fetch('styles.css').then((r) => Number(r.headers.get('X-Served'))));
+    const first = await get();
+    await page.waitForTimeout(4300); // past the 4 second limit of a request that was answered in time
+    delay = 800;
+    try { check(await get() > first, 'E11: after a good load, a slightly slow answer is still waited for'); } finally { delay = 0; }
+});
+
+await fault('E12', DESKTOP, async (page) => {
+    await open(page, 'handover');
+    await page.emulateMedia({ media: 'print' });
+    await page.setViewportSize({ width: 1047, height: 718 }); // A4 landscape, less margins
+    const share = await page.evaluate(() => document.querySelector('#preview').offsetWidth / document.querySelector('.layout').offsetWidth);
+    check(share > 0.95, `E12: the note uses the full width of landscape paper (${Math.round(share * 100)}%)`);
+});
+
+await fault('E13', DESKTOP, async (page) => {
+    await page.goto(base);
+    for (const name of ['Acute care', 'Assessments', 'Routine care', 'Communication']) {
+        check(await page.getByRole('region', { name, exact: true }).count() === 1, `E13: the "${name}" section is named for screen readers`);
+    }
+});
+
+await fault('E14', DESKTOP, async (page) => {
+    await open(page, 'skin');
+    await page.click('text=+ Add an area');
+    await page.click('text=+ Add an area');
+    await page.focus('[aria-label="Remove area 1"]');
+    await page.keyboard.press('Enter');
+    check(await page.evaluate(() => document.activeElement.getAttribute('aria-label')) === 'Remove area 1', 'E14: focus stays in the list after removing an area');
+    await page.keyboard.press('Enter');
+    check(/Add an area/.test(await focused(page)), 'E14: focus moves to Add when the last area is removed');
+});
+
+await fault('E15', { width: 390, height: 844 }, async (page) => {
+    await open(page, 'deteriorating');
+    await page.focus('#timeOfCare');
+    let covered = 0;
+    for (let i = 0; i < 90; i++) {
+        await page.keyboard.press('Tab');
+        covered += await page.evaluate(() => {
+            const a = document.activeElement;
+            const top = (a.closest('.option') || a).getBoundingClientRect().top;
+            return a.closest('.note-form') && top >= document.querySelector('.copy-bar').getBoundingClientRect().top - 2 && top < innerHeight ? 1 : 0;
+        });
+    }
+    check(covered === 0, `E15: Tab never leaves a control hidden under the copy bar (${covered} hidden)`);
+});
+
+await fault('E16', DESKTOP, async (page) => {
+    await page.emulateMedia({ colorScheme: 'light' });
+    await page.goto(base);
+    await page.emulateMedia({ colorScheme: 'dark' });
+    check(await until(page, () => /light/.test(document.querySelector('#themeBtn').getAttribute('aria-label'))), 'E16: the theme button follows the device setting');
+});
+
+await fault('E17', DESKTOP, async (page) => {
+    await page.emulateMedia({ media: 'print', colorScheme: 'dark' });
+    await open(page, 'handover');
+    await page.evaluate(() => { const box = document.querySelector('#f-situation'); box.value = 'Settled'; box.dispatchEvent(new Event('input')); }); // the form is hidden in print
+    // Printing drops the dark background, so the text itself must be dark.
+    const darkest = () => page.evaluate(() => Math.max(...getComputedStyle(document.querySelector('#noteText')).color.match(/\d+/g).slice(0, 3).map(Number)));
+    check(await darkest() < 90, 'E17: dark mode from the device prints dark text');
+    await page.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
+    check(await darkest() < 90, 'E17: dark mode from the button prints dark text');
+});
+
 await browser.close();
+server.closeAllConnections();
 server.close();
 console.log(failures ? `${failures} failure(s)` : 'All e2e checks passed');
 process.exit(failures ? 1 : 0);

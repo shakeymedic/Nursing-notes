@@ -302,3 +302,15 @@ test('C09 (not applied): the categorisation advice keeps the earlier wording', (
     const { text } = advice('skin', 'categoryAdvice', { damage: [{ site: 'Heels', finding: 'Deep tissue injury' }] });
     assert.match(text, /underlying structures cannot be seen as Category 3 at least/);
 });
+
+// ---- docs/perplexity-e2e-findings.md ----
+test('E08: paragraph layout keeps multi-line text readable', () => {
+    const situation = 'Settled overnight.\nPain controlled\n\nEating well.';
+    const { text } = renderNote(template('handover'), { situation, background: 'Asthma' }, { format: 'paragraph' });
+    assert.match(text, /\nSBAR: Situation: Settled overnight\. Pain controlled, Eating well; Background: Asthma\.$/);
+});
+
+test('E06: each area of a skin note is checked for identifiers separately', () => {
+    const typed = note.freeText(template('skin'), { damage: [{ site: 'Heels', size: 'Near Miss' }, { site: 'Sacrum' }] });
+    assert.ok(typed.every((x) => x.id === 'damage' && !x.text.includes('\n')));
+});

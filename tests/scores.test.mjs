@@ -78,3 +78,16 @@ test('identifier warning', () => {
     // ordinary clinical text should not trigger
     assert.deepEqual(findIdentifiers('BP 132/80 lying, 118/76 standing at 1 min. 12 Ch catheter. NEWS2 5 at 14:05'), []);
 });
+
+test('E05: phone numbers and titled names in their usual forms are flagged', () => {
+    for (const t of ['Rang son on +44 7700 900123', '+447700900123', '+44 (0)121 496 0123', 'Rang 0121 496 0123', 'Rang 01632 960123', '020 7946 0123', '07700-900123']) {
+        assert.ok(findIdentifiers(t).includes('a phone number'), t);
+    }
+    for (const t of ["Spoke to Mrs O'Neill", 'Spoke to Mrs J Smith', 'Spoke to Mr SMITH', 'Miss Jones', 'Mx Taylor']) {
+        assert.deepEqual(findIdentifiers(t), ['a name with a title'], t);
+    }
+    // ordinary clinical text should not trigger
+    for (const t of ['Obs at 0200 0600 1000', 'Given 0100 0700 1300 1900', 'BP at 0130 120/80, 0230 118 76 98', 'Mx IV fluids', 'Fluids 1000 mL 0800 to 1600']) {
+        assert.deepEqual(findIdentifiers(t), [], t);
+    }
+});

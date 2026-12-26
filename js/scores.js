@@ -180,10 +180,10 @@ export const VIP = [
 // ---------------------------------------------------------------------------------------------
 const ID_PATTERNS = [
     { kind: 'an NHS-number-like number', re: /\b\d{3}[ -]?\d{3}[ -]?\d{4}\b/ },
-    { kind: 'a phone number', re: /\b(?:\+44\s?7\d{3}|07\d{3})\s?\d{3}\s?\d{3}\b/ },
+    { kind: 'a phone number', re: /\+44[\s-]?(?:\(0\)[\s-]?)?[127](?:[\s-]?\d){9}(?!\d)|\b(?=0(?:[\s-]?\d){10}(?!\d))0(?:1\d{2,4}|2\d|7\d{3})[\s-]?\d{3,4}[\s-]?\d{3,4}\b/ },
     { kind: 'an email address', re: /[^\s@]+@[^\s@]+\.[a-z]{2,}/i },
     { kind: 'a postcode', re: /\b[A-Z]{1,2}\d[A-Z\d]?\s+\d[A-Z]{2}\b/ },
-    { kind: 'a name with a title', re: /\b(?:Mr|Mrs|Ms|Miss|Mx|Master)\.?\s+[A-Z][a-z]+/ },
+    { kind: 'a name with a title', re: /\b(?:Mr|Mrs|Ms|Miss)\.?\s+[A-Z]|\b(?:Mx|Master)\.?\s+[A-Z][a-z]+/ }, // "Mx" is also short for management
     { kind: 'a date of birth', re: /\b(?:DOB|D\.O\.B|date of birth)\b/i },
     { kind: 'a hospital number', re: /\b(?:MRN|hospital (?:no|number)|unit (?:no|number))\b/i }
 ];

@@ -126,6 +126,8 @@ async function fault(name, viewport, run) {
 const PHONE = { width: 320, height: 640 };
 const DESKTOP = { width: 1280, height: 860 };
 const noteOf = (page) => page.textContent('#noteText');
+// Wait (up to the page timeout) for something the app updates asynchronously, e.g. after a clipboard write.
+const until = (page, fn, arg) => page.waitForFunction(fn, arg).then(() => true, () => false);
 const clipboard = (page) => page.evaluate(() => navigator.clipboard.readText());
 const focused = (page) => page.evaluate(() => document.activeElement.id || document.activeElement.textContent);
 
@@ -174,7 +176,7 @@ await fault('B04', PHONE, async (page) => {
         await open(page, id);
         await page.fill('#timeOfCare', '2025-01-05T14:00');
         await page.fill('#f-inserted', '2025-01-03');
-        check(/In place for: 2 days/.test(await noteOf(page)), `B04: ${id} days run to the time of care`);
+        check(await until(page, () => /In place for: 2 days/.test(document.querySelector('#noteText').textContent)), `B04: ${id} days run to the time of care`);
         await page.fill('#timeOfCare', '2025-01-04T14:00');
         check(/In place for: 1 day /.test(await noteOf(page)), `B04: ${id} days follow a changed time of care`);
     }
@@ -197,7 +199,7 @@ await fault('B05', PHONE, async (page) => {
     check(await page.locator('.template-card').count() > 0, 'B05: the note can be discarded');
     await open(page, 'comfort');
     await page.click('.back');
-    check(await page.isVisible('.hero'), 'B05: an empty note does not ask');
+    check(await page.locator('.hero').waitFor().then(() => true, () => false), 'B05: an empty note does not ask');
 });
 
 await fault('B06', PHONE, async (page) => {
@@ -238,7 +240,7 @@ await fault('B08', DESKTOP, async (page) => {
     await open(page, 'nutrition');
     await page.fill('#f-weight', '101');
     await page.click('#copyBtn');
-    check(/^Copied/.test(await page.textContent('#copyStatus')), 'B08: copy is confirmed');
+    check(await until(page, () => /^Copied/.test(document.querySelector('#copyStatus').textContent)), 'B08: copy is confirmed');
     await page.fill('#f-weight', '96');
     check(/Changed since copy/.test(await page.textContent('#copyStatus')) && /Copy note/.test(await page.textContent('#copyBtn')), 'B08: an edit withdraws the confirmation');
     await page.evaluate(() => { navigator.clipboard.writeText = () => new Promise((done) => { window.finishCopy = done; }); });

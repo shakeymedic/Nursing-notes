@@ -32,6 +32,9 @@ const stubLogo = (ctx) => ctx.route(/raw\.githubusercontent\.com/, (r) => r.fulf
 
 // Open a note, discarding any unfinished one first.
 async function open(page, id) {
+    // Start from a fresh page load: a hash change from a filled note opens the leave prompt a moment later,
+    // which could otherwise race the checks below and leave the old note on screen.
+    await page.goto('about:blank');
     await page.goto(`${base}#t/${id}`);
     const discard = page.locator('#discardBtn');
     if (await discard.isVisible()) await discard.click();

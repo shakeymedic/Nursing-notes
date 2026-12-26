@@ -6,7 +6,7 @@ import { renderNote, freeText, isVisible, checkNumber, findProblems } from './no
 import { findIdentifiers } from './scores.js';
 import { icon } from './icons.js';
 
-export const VERSION = '1.1.6';
+export const VERSION = '1.1.7';
 
 const GROUPS = ['Acute care', 'Assessments', 'Routine care', 'Communication'];
 const main = document.getElementById('main');

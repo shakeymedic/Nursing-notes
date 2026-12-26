@@ -10,8 +10,10 @@ const { chromium } = require('playwright');
 const root = new URL('..', import.meta.url).pathname;
 const csp = readFileSync(join(root, 'netlify.toml'), 'utf8').match(/Content-Security-Policy = "([^"]+)"/)[1];
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
+const failing = new Set(); // paths that answer 503, to act out a hosting fault
 const server = createServer((req, res) => {
     let p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+    if (failing.has(p)) { res.writeHead(503); return res.end('unavailable'); }
     if (p.endsWith('/')) p += 'index.html';
     const f = join(root, p);
     if (!existsSync(f) || !statSync(f).isFile()) { res.writeHead(404); return res.end(); }
@@ -25,9 +27,24 @@ if (shots) mkdirSync(shots, { recursive: true });
 let failures = 0;
 const check = (ok, msg) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${msg}`); if (!ok) failures++; };
 
+// The logo is on another site: answer it locally so the checks never need the network.
+const stubLogo = (ctx) => ctx.route(/raw\.githubusercontent\.com/, (r) => r.fulfill({ path: join(root, 'icons/icon-192.png') }));
+
+// Open a note, discarding any unfinished one first.
+async function open(page, id) {
+    // Start from a fresh page load: a hash change from a filled note opens the leave prompt a moment later,
+    // which could otherwise race the checks below and leave the old note on screen.
+    await page.goto('about:blank');
+    await page.goto(`${base}#t/${id}`);
+    const discard = page.locator('#discardBtn');
+    if (await discard.isVisible()) await discard.click();
+    await page.waitForFunction((x) => location.hash === `#t/${x}` && document.querySelector('.note-form'), id);
+}
+
 const browser = await chromium.launch();
 for (const [name, viewport] of [['phone', { width: 360, height: 740 }], ['small-phone', { width: 320, height: 640 }], ['desktop', { width: 1280, height: 860 }]]) {
     const ctx = await browser.newContext({ viewport, permissions: ['clipboard-read', 'clipboard-write'] });
+    await stubLogo(ctx);
     const page = await ctx.newPage();
     const errors = [];
     page.on('console', (m) => { if (m.type() === 'error' && !/raw\.githubusercontent/.test(m.text())) errors.push(m.text()); });
@@ -73,7 +90,7 @@ for (const [name, viewport] of [['phone', { width: 360, height: 740 }], ['small-
     check(!/26|92|confusion|NEWS2/i.test(stored), `${name}: nothing from the form is in storage (${stored})`);
 
     // skin template rows
-    await page.goto(base + '#t/skin');
+    await open(page, 'skin');
     await page.click('text=+ Add an area');
     const sel = page.locator('.row-item select');
     await sel.nth(0).selectOption('Sacrum');
@@ -84,8 +101,7 @@ for (const [name, viewport] of [['phone', { width: 360, height: 740 }], ['small-
 
     // every template opens without errors and without horizontal scroll
     for (const id of ['first-contact', 'post-fall', 'nutrition', 'falls', 'comfort', 'cannula', 'catheter', 'handover', 'declined']) {
-        await page.goto(base + '#t/' + id);
-        await page.waitForSelector('.note-form');
+        await open(page, id);
         const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
         check(!overflow, `${name}: ${id} has no sideways scroll`);
         if (shots && name === 'phone' && id === 'cannula') await page.screenshot({ path: `${shots}/${name}-cannula.png`, fullPage: true });
@@ -99,6 +115,220 @@ for (const [name, viewport] of [['phone', { width: 360, height: 740 }], ['small-
     check(errors.length === 0, `${name}: no console errors ${errors.join(' | ')}`);
     await ctx.close();
 }
+// ---------------------------------------------------------------------------------------------
+// Faults from docs/perplexity-review-astra.md. Each runs on a fresh small phone or desktop page.
+// ---------------------------------------------------------------------------------------------
+async function fault(name, viewport, run) {
+    const ctx = await browser.newContext({ viewport, permissions: ['clipboard-read', 'clipboard-write'] });
+    await stubLogo(ctx);
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(4000);
+    try { await run(page, ctx); } catch (e) { check(false, `${name}: ${e.message.split('\n')[0]}`); }
+    await ctx.close();
+}
+const PHONE = { width: 320, height: 640 };
+const DESKTOP = { width: 1280, height: 860 };
+const noteOf = (page) => page.textContent('#noteText');
+// Wait (up to the page timeout) for something the app updates asynchronously, e.g. after a clipboard write.
+const until = (page, fn, arg) => page.waitForFunction(fn, arg).then(() => true, () => false);
+const clipboard = (page) => page.evaluate(() => navigator.clipboard.readText());
+const focused = (page) => page.evaluate(() => document.activeElement.id || document.activeElement.textContent);
+
+await fault('B01', PHONE, async (page) => {
+    await open(page, 'deteriorating');
+    for (const [id, v] of [['rr', '16'], ['spo2', '198'], ['sbp', '120'], ['hr', '80'], ['temp', '37']]) await page.fill(`#f-${id}`, v);
+    await page.click('[data-field="oxygen"] >> text=Air');
+    await page.click('[data-field="acvpu"] >> text=Alert');
+    check(/missing SpO2/.test(await noteOf(page)), 'B01: SpO2 198 is not scored');
+    await page.evaluate(() => navigator.clipboard.writeText('before'));
+    await page.click('#copyBarBtn');
+    check(await clipboard(page) === 'before' && await focused(page) === 'f-spo2', 'B01: copy stops and goes to the wrong value');
+    check(await page.isVisible('#f-spo2-msg.error') && await page.getAttribute('#f-spo2', 'aria-invalid') === 'true', 'B01: the error is shown on the control');
+    await page.fill('#f-spo2', '98');
+    await page.click('#copyBarBtn');
+    check(/NEWS2: 0, low/.test(await clipboard(page)), 'B01: copy works once corrected');
+});
+
+await fault('B02', PHONE, async (page) => {
+    await open(page, 'skin');
+    await page.click('text=+ Add an area');
+    const sel = page.locator('.row-item select');
+    check(await sel.nth(0).inputValue() === '' && await sel.nth(2).inputValue() === '', 'B02: site and finding start empty');
+    await page.locator('.row-item input').fill('2 cm');
+    await page.evaluate(() => navigator.clipboard.writeText('before'));
+    await page.click('#copyBarBtn');
+    check(await clipboard(page) === 'before', 'B02: an incomplete area is not copied');
+    await sel.nth(0).selectOption({ index: 1 });
+    await sel.nth(2).selectOption({ index: 1 });
+    check(/Back of head, Blanching redness, 2 cm/.test(await noteOf(page)), 'B02: the first real choices reach the note');
+    check((await sel.nth(0).boundingBox()).width > 180, 'B02: selects are full width on a small phone');
+});
+
+await fault('B03', PHONE, async (page) => {
+    await open(page, 'post-fall');
+    const box = page.locator('[data-field="injuries"]');
+    await box.getByText('None seen').click();
+    await box.getByText('Head injury').click();
+    check(/Injuries found: Head injury\n/.test(await noteOf(page) + '\n'), 'B03: a finding clears "None seen"');
+    await box.getByText('None seen').click();
+    check(/Head injury/.test(await noteOf(page)) && await page.isVisible('#f-injuries-msg.error'), 'B03: "None seen" never removes a finding');
+});
+
+await fault('B04', PHONE, async (page) => {
+    for (const id of ['cannula', 'catheter']) {
+        await open(page, id);
+        await page.fill('#timeOfCare', '2025-01-05T14:00');
+        await page.fill('#f-inserted', '2025-01-03');
+        check(await until(page, () => /In place for: 2 days/.test(document.querySelector('#noteText').textContent)), `B04: ${id} days run to the time of care`);
+        await page.fill('#timeOfCare', '2025-01-04T14:00');
+        check(/In place for: 1 day /.test(await noteOf(page)), `B04: ${id} days follow a changed time of care`);
+    }
+});
+
+await fault('B05', PHONE, async (page) => {
+    await page.goto(base);
+    await page.click('text=Deteriorating patient');
+    await page.fill('#f-rr', '22');
+    await page.focus('.skip');
+    await page.keyboard.press('Enter');
+    check(await page.inputValue('#f-rr') === '22' && await focused(page) === 'main', 'B05: skip link keeps the note');
+    await page.goBack();
+    check(await page.isVisible('#keepBtn') && await page.inputValue('#f-rr') === '22', 'B05: Back asks first');
+    await page.click('#keepBtn');
+    check(await page.inputValue('#f-rr') === '22' && page.url().endsWith('#t/deteriorating'), 'B05: the note can be kept');
+    await page.click('.back');
+    await page.click('#discardBtn');
+    await page.waitForSelector('.hero');
+    check(await page.locator('.template-card').count() > 0, 'B05: the note can be discarded');
+    await open(page, 'comfort');
+    await page.click('.back');
+    check(await page.locator('.hero').waitFor().then(() => true, () => false), 'B05: an empty note does not ask');
+});
+
+await fault('B06', PHONE, async (page) => {
+    await open(page, 'deteriorating');
+    await page.fill('#f-situation', 'DOB on wristband checked');
+    await page.evaluate(() => navigator.clipboard.writeText('before'));
+    await page.click('#copyBarBtn');
+    const top = (await page.locator('#idWarning').boundingBox()).y;
+    check(await clipboard(page) === 'before', 'B06: flagged text is not copied straight away');
+    check(top >= 0 && top < 640 && await focused(page) === 'idWarning', 'B06: the warning is on screen and focused');
+    if (shots) await page.screenshot({ path: `${shots}/fault-id-warning.png` });
+    await page.click('#idGoTo');
+    check(await focused(page) === 'f-situation', 'B06: goes to the flagged text');
+    await page.click('#copyBarBtn');
+    await page.click('#idCopy');
+    check(/DOB on wristband/.test(await clipboard(page)), 'B06: a false alarm can be copied');
+});
+
+await fault('B07', PHONE, async (page) => {
+    const saved = () => page.evaluate(() => localStorage.getItem('nn-role'));
+    await open(page, 'comfort');
+    await page.fill('#role', 'Staff nurse');
+    check(await saved() === null, 'B07: the role is not saved unless asked');
+    await page.fill('#role', 'DOB 1/1/50');
+    check(await page.isDisabled('#rememberRole'), 'B07: a flagged role cannot be saved');
+    await page.fill('#role', 'Staff nurse');
+    await page.check('#rememberRole');
+    await page.reload();
+    check(await page.inputValue('#role') === 'Staff nurse' && await page.isChecked('#rememberRole'), 'B07: a chosen role is remembered');
+    await page.uncheck('#rememberRole');
+    check(await saved() === null, 'B07: the role can be forgotten');
+    await page.evaluate(() => localStorage.setItem('nn-role', 'DOB 1/1/50'));
+    await page.reload();
+    check(await page.inputValue('#role') === '' && await saved() === null, 'B07: a flagged role saved by an older version is removed');
+});
+
+await fault('B08', DESKTOP, async (page) => {
+    await open(page, 'nutrition');
+    await page.fill('#f-weight', '101');
+    await page.click('#copyBtn');
+    check(await until(page, () => /^Copied/.test(document.querySelector('#copyStatus').textContent)), 'B08: copy is confirmed');
+    await page.fill('#f-weight', '96');
+    check(/Changed since copy/.test(await page.textContent('#copyStatus')) && /Copy note/.test(await page.textContent('#copyBtn')), 'B08: an edit withdraws the confirmation');
+    await page.evaluate(() => { navigator.clipboard.writeText = () => new Promise((done) => { window.finishCopy = done; }); });
+    await page.click('#copyBtn');
+    await page.fill('#f-weight', '95');
+    await page.evaluate(() => window.finishCopy());
+    check(!/^Copied/.test(await page.textContent('#copyStatus')), 'B08: a late copy of an old version is not confirmed');
+});
+
+await fault('B09', PHONE, async (page) => {
+    await open(page, 'comfort');
+    await page.click('[data-field="state"] >> text=Awake');
+    await page.fill('#timeOfCare', '');
+    await page.evaluate(() => navigator.clipboard.writeText('before'));
+    await page.click('#copyBarBtn');
+    check(await clipboard(page) === 'before' && await focused(page) === 'timeOfCare', 'B09: a note without a time is not copied');
+});
+
+await fault('B10 and B11', PHONE, async (page) => {
+    await page.goto(base + 'privacy.html');
+    await page.evaluate(async () => { await caches.open('other-app-v1'); await caches.open('nn-v0.0.1'); });
+    await page.goto(base);
+    await page.evaluate(() => navigator.serviceWorker.ready);
+    await page.waitForFunction(() => navigator.serviceWorker.controller);
+    const names = await page.evaluate(() => caches.keys());
+    check(names.includes('other-app-v1'), "B11: another app's cache is left alone");
+    check(!names.includes('nn-v0.0.1'), 'B11: our own old cache is removed');
+    failing.add('/js/app.js');
+    await page.reload();
+    check(await page.locator('.template-card').count() === 11, 'B10: the offline copy is used when the host returns 503');
+    failing.clear();
+    failing.add('/not-ours.txt');
+    check(await page.evaluate(() => fetch('not-ours.txt').then((r) => r.status)) === 503, 'B10: other failures are not hidden');
+    failing.clear();
+});
+
+await fault('B12', DESKTOP, async (page) => {
+    await open(page, 'cannula');
+    await page.focus('.section-nav [data-sec="1"]');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Tab');
+    check(await page.evaluate(() => !!document.activeElement.closest('[data-field="vip"]')), 'B12: Tab carries on inside the chosen section');
+    check(page.url().endsWith('#t/cannula'), 'B12: the address still points at the note');
+});
+
+await fault('B13', DESKTOP, async (page) => {
+    await open(page, 'cannula');
+    const radio = (name) => page.locator(`[data-field="side"] [data-value="${name}"]`);
+    await radio('Left').click();
+    await page.keyboard.press('ArrowRight');
+    check(await radio('Right').getAttribute('aria-checked') === 'true' && /Side: Right/.test(await noteOf(page)), 'B13: arrow keys choose an option');
+    check(await page.locator('[data-field="side"] [tabindex="0"]').count() === 1, 'B13: one Tab stop per group');
+    await page.focus('[data-format="list"]');
+    await page.keyboard.press('ArrowRight');
+    check(await page.getAttribute('[data-format="paragraph"]', 'aria-checked') === 'true', 'B13: arrow keys work on the note layout');
+});
+
+await fault('B14', DESKTOP, async (page) => {
+    await open(page, 'post-fall');
+    const contrast = (selector) => page.evaluate((s) => {
+        const lum = (c) => {
+            const [r, g, b] = c.match(/\d+/g).map((x) => x / 255).map((x) => (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4));
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        };
+        const style = getComputedStyle(document.querySelector(s));
+        const pair = [lum(style.outlineColor), lum(getComputedStyle(document.querySelector('.card')).backgroundColor)].sort((a, b) => b - a);
+        return style.outlineStyle === 'solid' ? (pair[0] + 0.05) / (pair[1] + 0.05) : 0;
+    }, selector);
+    for (const theme of ['light', 'dark']) {
+        await page.evaluate((t) => { document.documentElement.dataset.theme = t; }, theme);
+        await page.focus('#f-account');
+        await page.keyboard.press('Tab'); // "Tick all"
+        await page.keyboard.press('Tab'); // first tick box
+        const tile = await contrast('.option.check:has(input:focus-visible)');
+        await page.focus('#f-pain');
+        await page.keyboard.press('Tab');
+        const flag = await contrast('#f-neuro');
+        await page.focus('#role');
+        await page.focus('#f-where');
+        await page.keyboard.press('Shift+Tab');
+        const choice = await contrast(':focus-visible');
+        check(Math.min(tile, flag, choice) >= 3, `B14: ${theme} focus ring is at least 3:1 (${[tile, flag, choice].map((x) => x.toFixed(1)).join(', ')})`);
+    }
+});
+
 await browser.close();
 server.close();
 console.log(failures ? `${failures} failure(s)` : 'All e2e checks passed');

@@ -20,8 +20,8 @@ export function spo2Scale1Points(s) {
     return 0;
 }
 
-// Scale 2 is only for patients with a prescribed target of 88-92% (e.g. hypercapnic respiratory
-// failure). Readings of 93% and above score only when the patient is on oxygen.
+// Scale 2 is only for patients with hypercapnic respiratory failure confirmed on a blood gas, when a
+// competent clinical decision-maker has documented it; an 88-92% target alone is not enough. Readings of 93% and above score only when the patient is on oxygen.
 export function spo2Scale2Points(s, onOxygen) {
     if (s <= 83) return 3;
     if (s <= 85) return 2;
@@ -102,7 +102,7 @@ export function news2Response(score, singleRed) {
     if (singleRed) return {
         level: 'Low-medium (a single parameter scores 3)',
         monitoring: 'At least hourly',
-        response: 'Registered nurse to inform the medical team, who will review and decide whether escalation is needed.'
+        response: 'Registered nurse to inform the medical team, who will urgently review and decide whether escalation is needed.'
     };
     if (score >= 1) return {
         level: 'Low',
@@ -129,20 +129,22 @@ export function bmi(weightKg, heightCm) {
 }
 
 // Positive = weight lost, negative = weight gained, as a percentage of the earlier weight.
-export function weightChangePercent(previousKg, nowKg) {
+// Rounded to 1 decimal place for display; ask for more places before comparing with a threshold.
+export function weightChangePercent(previousKg, nowKg, places = 1) {
     if (!has(previousKg) || !has(nowKg)) return null;
     const p = Number(previousKg);
     const n = Number(nowKg);
     if (p <= 0 || n <= 0) return null;
-    return Math.round(((p - n) / p) * 1000) / 10;
+    const scale = 10 ** places;
+    return Math.round(((p - n) / p) * 100 * scale) / scale;
 }
 
 // ---------------------------------------------------------------------------------------------
 // Dates
 // ---------------------------------------------------------------------------------------------
-// Whole calendar days between an ISO date (yyyy-mm-dd) and a reference Date.
+// Whole calendar days between an ISO date (yyyy-mm-dd) and a reference Date (null = not known).
 export function daysSince(isoDate, now = new Date()) {
-    if (!isoDate || !/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return null;
+    if (!now || !isoDate || !/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return null;
     const [y, m, d] = isoDate.split('-').map(Number);
     const start = Date.UTC(y, m - 1, d);
     const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());

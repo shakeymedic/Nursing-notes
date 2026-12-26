@@ -30,6 +30,7 @@ const SOURCES = {
     news2: { label: 'Royal College of Physicians: NEWS2 (2017)', url: 'https://www.rcp.ac.uk/media/a4ibkkbf/news2-final-report_0_0.pdf' },
     martha: { label: "NHS England: Martha's Rule", url: 'https://www.england.nhs.uk/patient-safety/marthas-rule/' },
     sepsis: { label: 'NICE NG253: Suspected sepsis in people aged 16 or over (2025)', url: 'https://www.nice.org.uk/guidance/ng253' },
+    sepsisMaternity: { label: 'NICE NG255: Suspected sepsis in pregnant or recently pregnant people (2025)', url: 'https://www.nice.org.uk/guidance/ng255' },
     pu: { label: 'NHS England: Pressure ulcers - revised definition and measurement framework (2018)', url: 'https://www.england.nhs.uk/pressure-ulcers-revised-definition-and-measurement-framework/' },
     pucat: { label: 'National Wound Care Strategy Programme: Pressure Ulcer Categorisation Tool (2024, copy on an NHS trust site)', url: 'https://www.dbth.nhs.uk/wp-content/uploads/2025/03/NWCSP-Pressure-Ulcer-Categorisation-Tool-2024.pdf' },
     must: { label: "BAPEN: 'MUST' and the online MUST calculator", url: 'https://www.bapen.org.uk/must-and-self-screening/must-calculator/' },
@@ -63,6 +64,10 @@ function news2From(v) {
     });
 }
 
+// Staff, patient or family concern on the Deteriorating patient note.
+const concernRecorded = (v) => v.martha === true
+    || ['I am worried even though the score is low', 'Patient says they feel worse', 'Family or carer worried'].some((x) => includes(v, 'concerns', x));
+
 // ---------------------------------------------------------------------------------------------
 
 export const TEMPLATES = [
@@ -95,8 +100,12 @@ export const TEMPLATES = [
                 title: 'First observations',
                 fields: [
                     { id: 'news', type: 'number', label: 'NEWS2 score', min: 0, max: 20, limit: [0, 20], hint: 'Use the Deteriorating patient note to work out NEWS2 and record escalation.' },
-                    { id: 'newsAdvice', type: 'advice', compute: (v) => (v.news !== '' && v.news !== undefined && Number(v.news) >= 5)
-                        ? { tone: 'red', text: 'NEWS2 of 5 or more needs an urgent response. Escalate and use the Deteriorating patient note.' } : null },
+                    { id: 'newsAdvice', type: 'advice', compute: (v) => {
+                        if (!num(v.news) || Number(v.news) < 5) return null;
+                        return { tone: 'red', text: Number(v.news) >= 7
+                            ? 'NEWS2 of 7 or more needs an emergency response: immediate assessment by a team with critical care competencies, and continuous monitoring. Escalate now, then use the Deteriorating patient note.'
+                            : 'NEWS2 of 5 or 6 needs an urgent response. Escalate and use the Deteriorating patient note.' };
+                    } },
                     { id: 'pain', type: 'number', label: 'Pain score', unit: '/10', min: 0, max: 10, limit: [0, 10] },
                     { id: 'firstObsNote', type: 'text', label: 'Other observations', hint: 'e.g. capillary glucose, urinalysis' }
                 ]
@@ -166,7 +175,7 @@ export const TEMPLATES = [
         blurb: 'Observations, NEWS2, your concerns, escalation (SBAR), response and plan.',
         icon: 'activity',
         group: 'Acute care',
-        sources: ['news2', 'martha', 'sepsis', 'nmc'],
+        sources: ['news2', 'martha', 'sepsis', 'sepsisMaternity', 'nmc'],
         intro: 'NEWS2 is for adults (16 and over) and is not validated in pregnancy. Use your local paediatric or maternity chart for those patients. Your concern always counts, whatever the score.',
         sections: [
             {
@@ -175,7 +184,7 @@ export const TEMPLATES = [
                     { id: 'rr', type: 'number', label: 'Respiratory rate', unit: '/min', min: 0, max: 80, score: (v) => num(v.rr) && rrPoints(Number(v.rr)) },
                     { id: 'spo2', type: 'number', label: 'SpO2', unit: '%', min: 50, max: 100, limit: [0, 100], score: (v) => num(v.spo2) && (v.spo2scale === 'Scale 2' ? spo2Scale2Points(Number(v.spo2), v.oxygen === 'Oxygen') : spo2Scale1Points(Number(v.spo2))) },
                     { id: 'spo2scale', type: 'choice', label: 'SpO2 scale', options: ['Scale 1', 'Scale 2'], print: false,
-                        hint: 'Scale 2 only when a clinician has set a target of 88-92% (e.g. hypercapnic respiratory failure).' },
+                        hint: 'Use Scale 1 unless a competent clinical decision-maker has documented Scale 2 for hypercapnic respiratory failure confirmed on a blood gas (this or a previous admission). An 88-92% target alone is not enough.' },
                     { id: 'oxygen', type: 'choice', label: 'Breathing', options: ['Air', 'Oxygen'], print: false, score: (v) => v.oxygen ? (v.oxygen === 'Oxygen' ? 2 : 0) : null },
                     { id: 'o2detail', type: 'text', label: 'Oxygen device and flow', hint: 'e.g. nasal cannulae 2 L/min', showIf: (v) => v.oxygen === 'Oxygen' },
                     { id: 'sbp', type: 'number', label: 'Systolic BP', unit: 'mmHg', min: 30, max: 300, score: (v) => num(v.sbp) && sbpPoints(Number(v.sbp)) },
@@ -208,6 +217,10 @@ export const TEMPLATES = [
                     } },
                     { id: 'newsAdvice', type: 'advice', compute: (v) => {
                         const r = news2From(v);
+                        // A clinical emergency bypasses the graded NEWS2 response.
+                        if ([v.rr, v.hr].some((x) => num(x) && Number(x) === 0)) return { tone: 'red', text: 'Respiratory rate or heart rate recorded as 0: treat this as an emergency, not a routine NEWS2 response. Call for help now and check for signs of life. If there are none, or if in any doubt, call 2222 and follow your resuscitation policy.' };
+                        // Concern overrides a low score, so never show routine monitoring advice next to it.
+                        if (concernRecorded(v) && r.score < 5 && !r.singleRed) return { tone: 'amber', text: `Clinical concern overrides a low NEWS2 score: arrange an urgent clinical review and increase the frequency of observations. ${r.parts.length && !r.complete ? 'Record all seven parameters to complete the NEWS2 score. ' : ''}Follow your local escalation policy.` };
                         if (!r.complete && !(r.score >= 5 || r.singleRed)) return r.parts.length ? { tone: 'neutral', text: 'Record all seven parameters to complete the NEWS2 score.' } : null;
                         const resp = news2Response(r.score, r.singleRed);
                         const tone = r.score >= 7 ? 'red' : (r.score >= 5 || r.singleRed) ? 'amber' : 'green';
@@ -233,8 +246,15 @@ export const TEMPLATES = [
                         'Could this be an infection (think sepsis)', 'New or worsening pain', 'Reduced urine output',
                         'New confusion or drowsiness', 'Bleeding', 'Low or high blood glucose'
                     ] },
-                    { id: 'sepsisAdvice', type: 'advice', compute: (v) => includes(v, 'concerns', 'Could this be an infection (think sepsis)')
-                        ? { tone: 'amber', text: 'Suspected infection: follow your local sepsis pathway (NICE NG253 for people aged 16 or over).' } : null },
+                    { id: 'sepsisAdvice', type: 'advice', compute: (v) => {
+                        if (!includes(v, 'concerns', 'Could this be an infection (think sepsis)')) return null;
+                        const r = news2From(v);
+                        const text = ['Suspected infection: follow your local sepsis pathway (NICE NG253, for people aged 16 or over who are not and have not recently been pregnant).'];
+                        if (r.singleRed && r.score < 7) text.push('A single parameter scoring 3 needs a high-priority review by a clinician competent in acute illness (FY2 or above) to decide the sepsis risk.');
+                        if (concernRecorded(v) && r.score < 7) text.push('If the patient is getting worse or not improving, their sepsis risk may be higher than the NEWS2 score suggests.');
+                        text.push('If pregnant or recently pregnant, use your maternity sepsis pathway (NICE NG255). NICE counts this as up to 4 weeks after birth, or 24 hours after miscarriage or termination; use clinical judgement beyond that, as the risk of sepsis is high for 6 weeks.');
+                        return { tone: 'amber', text: text.join(' ') };
+                    } },
                     { id: 'martha', type: 'flag', label: "Patient or family asked for an urgent review (Martha's Rule / call for concern)",
                         note: "Patient or family asked for an urgent review (Martha's Rule / call for concern)." },
                     { id: 'assessment', type: 'textarea', label: 'What I found', hint: 'A to E findings, what has changed' }
@@ -315,7 +335,7 @@ export const TEMPLATES = [
                         'None', 'Aspirin only', 'Anticoagulant or other antiplatelet'
                     ] },
                     { id: 'headAdvice', type: 'advice', compute: (v) => (includes(v, 'injuries', 'Head injury') || v.witnessed === 'Unwitnessed')
-                        ? { tone: 'amber', text: 'Possible head injury (or unwitnessed fall): follow your local head injury protocol. For people admitted for head injury observation, NICE NG232 sets a minimum of half-hourly neurological observations until GCS 15; with GCS 15, half-hourly for 2 hours, then hourly for 4 hours, then 2-hourly.' } : null },
+                        ? { tone: 'amber', text: 'Possible head injury (or unwitnessed fall): follow your local head injury protocol. For people admitted for head injury observation, NICE NG232 sets a minimum of half-hourly neurological observations until GCS 15; with GCS 15, half-hourly for 2 hours, then hourly for 4 hours, then 2-hourly. If there are signs of neurological deterioration (such as a drop in GCS, unequal pupils, a worsening headache or persistent vomiting), go back to half-hourly observations and ask for an urgent medical reassessment.' } : null },
                     { id: 'anticoagAdvice', type: 'advice', compute: (v) => v.anticoag === 'Anticoagulant or other antiplatelet'
                         ? { tone: 'amber', text: 'Tell the medical team now: anticoagulant or antiplatelet treatment (other than aspirin alone) is a head injury risk factor in NICE NG232.' } : null }
                 ]
@@ -325,6 +345,7 @@ export const TEMPLATES = [
                 fields: [
                     { id: 'news', type: 'number', label: 'NEWS2', min: 0, max: 20, limit: [0, 20] },
                     { id: 'gcs', type: 'number', label: 'GCS', min: 3, max: 15, limit: [3, 15], unit: '/15' },
+                    { id: 'gcsParts', type: 'text', label: 'GCS components (E, V, M)', hint: 'Always record these with the total, e.g. E4, V4, M5' },
                     { id: 'pupils', type: 'text', label: 'Pupils', hint: 'e.g. equal and reactive' },
                     { id: 'glucose', type: 'number', label: 'Capillary glucose', unit: 'mmol/L', step: '0.1' },
                     { id: 'pain', type: 'number', label: 'Pain score', unit: '/10', min: 0, max: 10, limit: [0, 10] },
@@ -392,7 +413,7 @@ export const TEMPLATES = [
                     { id: 'categoryAdvice', type: 'advice', compute: (v) => {
                         const rows = Array.isArray(v.damage) ? v.damage : [];
                         const older = rows.some((r) => /Unstageable|Deep tissue/.test(r.finding || ''));
-                        return older ? { tone: 'neutral', text: 'The 2024 national categorisation tool uses Categories 1 to 4 only, and does not list unstageable or deep tissue injury. It records a wound whose underlying structures cannot be seen as Category 3 at least. Some organisations still use the older terms: follow your local policy.' } : null;
+                        return older ? { tone: 'neutral', text: 'The 2024 national categorisation tool uses Categories 1 to 4 only, and does not list unstageable or deep tissue injury. Discoloured skin with a change in texture or temperature, or pain, that fits no category: describe it fully and record it as vulnerable skin. A necrotic or full-thickness ulcer whose underlying structures cannot yet be seen: record it as at least Category 3. Some organisations still use the older terms: follow your local policy.' } : null;
                     } },
                     { id: 'skinActions', type: 'checks', label: 'Actions', options: [
                         'Wound care plan started or updated', 'Photograph taken as per policy', 'Reported on incident system',
@@ -763,7 +784,7 @@ export const TEMPLATES = [
                 fields: [
                     { id: 'risks', type: 'checks', label: 'Risks to note', options: [
                         'Allergies', 'Falls risk', 'Pressure ulcer risk or damage', 'Nutrition risk', 'Delirium or confusion',
-                        'Infection precautions / isolation', 'Safeguarding concern', 'DNACPR / ReSPECT in place',
+                        'Infection precautions / isolation', 'Safeguarding concern', 'ReSPECT form in place (see the form for the CPR recommendation)', 'DNACPR recommendation in place (checked in the current record)',
                         'Diabetes', 'Anticoagulants', 'Nil by mouth'
                     ] },
                     { id: 'tasks', type: 'textarea', label: 'Outstanding tasks' }

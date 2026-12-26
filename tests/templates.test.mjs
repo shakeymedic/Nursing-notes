@@ -219,3 +219,87 @@ test('C14: weight change is compared before it is rounded', () => {
     assert.match(change('249.9', '250').text, /^Less than 0\.1% gained/);
     assert.match(change('70', '70').text, /^No change/);
 });
+
+// ---- Clinical wording (docs/perplexity-clinical-fixes.md) ----
+const advice = (id, fieldId, values) => field(id, fieldId).compute(values);
+const NORMAL = { rr: '16', spo2: '98', spo2scale: 'Scale 1', oxygen: 'Air', sbp: '125', hr: '72', acvpu: 'Alert', temp: '36.8' };
+const INFECTION = 'Could this be an infection (think sepsis)';
+
+test('C01: a rate of 0 gives emergency advice, not routine NEWS2 monitoring', () => {
+    for (const v of [{ rr: '0', acvpu: 'Unresponsive' }, { hr: '0' }, { ...NORMAL, rr: '0' }, { rr: '0', martha: true }]) {
+        const a = advice('deteriorating', 'newsAdvice', v);
+        assert.equal(a.tone, 'red');
+        assert.match(a.text, /2222/);
+        assert.doesNotMatch(a.text, /hourly|Monitoring:/);
+    }
+    assert.doesNotMatch(advice('deteriorating', 'newsAdvice', { ...NORMAL, rr: '8' }).text, /2222/);
+    assert.equal(advice('deteriorating', 'newsAdvice', { rr: '', hr: '' }), null);
+});
+
+test('C02: recorded concern replaces routine monitoring advice', () => {
+    const concerns = ['I am worried even though the score is low', 'Patient says they feel worse', 'Family or carer worried'];
+    for (const c of concerns) assert.ok(field('deteriorating', 'concerns').options.includes(c), c);
+    for (const extra of [...concerns.map((c) => ({ concerns: [c] })), { martha: true }]) {
+        for (const v of [{ ...NORMAL, ...extra }, { ...NORMAL, rr: '21', ...extra }, extra]) {
+            const a = advice('deteriorating', 'newsAdvice', v);
+            assert.equal(a.tone, 'amber');
+            assert.match(a.text, /urgent clinical review/);
+            assert.doesNotMatch(a.text, /12 hours|4 to 6 hours|routine/);
+        }
+    }
+    assert.match(advice('deteriorating', 'newsAdvice', NORMAL).text, /12 hours/);
+    // a higher score keeps its own, stronger response
+    assert.match(advice('deteriorating', 'newsAdvice', { ...NORMAL, rr: '26', oxygen: 'Oxygen', hr: '115', martha: true }).text, /Emergency response/);
+});
+
+test('C03: the Scale 2 hint asks for a blood gas and a documented decision', () => {
+    const { hint } = field('deteriorating', 'spo2scale');
+    assert.match(hint, /^Use Scale 1 unless/);
+    assert.match(hint, /documented Scale 2 .* confirmed on a blood gas/);
+    assert.match(hint, /target alone is not enough/);
+});
+
+test('C04: first contact separates NEWS2 5 to 6 from 7 or more', () => {
+    const at = (news) => advice('first-contact', 'newsAdvice', { news });
+    assert.equal(at(''), null);
+    assert.equal(at('4'), null);
+    for (const n of ['5', '6']) assert.match(at(n).text, /urgent response/);
+    for (const n of ['7', '20']) assert.match(at(n).text, /emergency response/);
+});
+
+test('C05: a single parameter scoring 3 needs urgent review, and high priority if infection is suspected', () => {
+    assert.match(advice('deteriorating', 'newsAdvice', { ...NORMAL, rr: '25' }).text, /urgently review/);
+    const sepsis = (v) => advice('deteriorating', 'sepsisAdvice', { ...v, concerns: [INFECTION] }).text;
+    assert.match(sepsis({ ...NORMAL, rr: '25' }), /high-priority review .* \(FY2 or above\)/);
+    assert.doesNotMatch(sepsis(NORMAL), /high-priority/);
+});
+
+test('C06: the sepsis prompt sends pregnant and recently pregnant people to NG255', () => {
+    assert.equal(advice('deteriorating', 'sepsisAdvice', NORMAL), null);
+    const { text } = advice('deteriorating', 'sepsisAdvice', { concerns: [INFECTION] });
+    assert.match(text, /NG253, for people aged 16 or over who are not and have not recently been pregnant/);
+    assert.match(text, /NG255.*4 weeks after birth, or 24 hours after miscarriage or termination.*6 weeks/);
+    assert.ok(template('deteriorating').sources.includes('sepsisMaternity'));
+});
+
+test('C07: ReSPECT and DNACPR are recorded separately', () => {
+    const options = field('handover', 'risks').options;
+    assert.equal(options.filter((o) => /ReSPECT/.test(o)).length, 1);
+    assert.equal(options.filter((o) => /DNACPR/.test(o)).length, 1);
+    assert.ok(!options.some((o) => /ReSPECT/.test(o) && /DNACPR/.test(o)));
+    const { text } = renderNote(template('handover'), { risks: [options.find((o) => /ReSPECT/.test(o))] }, {});
+    assert.match(text, /ReSPECT form in place/);
+    assert.doesNotMatch(text, /DNACPR/);
+});
+
+test('C08: GCS components print with the total, and deterioration restarts observations', () => {
+    const { text } = renderNote(template('post-fall'), { gcs: '13', gcsParts: 'E4, V4, M5' }, {});
+    assert.match(text, /- GCS: 13\/15\n- GCS components \(E, V, M\): E4, V4, M5/);
+    assert.match(advice('post-fall', 'headAdvice', { witnessed: 'Unwitnessed' }).text, /back to half-hourly .* urgent medical reassessment/);
+});
+
+test('C09: deep tissue injury is described as vulnerable skin, not Category 3', () => {
+    const { text } = advice('skin', 'categoryAdvice', { damage: [{ site: 'Heels', finding: 'Deep tissue injury' }] });
+    assert.match(text, /record it as vulnerable skin/);
+    assert.match(text, /necrotic or full-thickness ulcer .* at least Category 3/i);
+});

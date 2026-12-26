@@ -20,8 +20,8 @@ export function spo2Scale1Points(s) {
     return 0;
 }
 
-// Scale 2 is only for patients with a prescribed target of 88-92% (e.g. hypercapnic respiratory
-// failure). Readings of 93% and above score only when the patient is on oxygen.
+// Scale 2 is only for patients with hypercapnic respiratory failure confirmed on a blood gas, when a
+// competent clinical decision-maker has documented it; an 88-92% target alone is not enough. Readings of 93% and above score only when the patient is on oxygen.
 export function spo2Scale2Points(s, onOxygen) {
     if (s <= 83) return 3;
     if (s <= 85) return 2;
@@ -102,7 +102,7 @@ export function news2Response(score, singleRed) {
     if (singleRed) return {
         level: 'Low-medium (a single parameter scores 3)',
         monitoring: 'At least hourly',
-        response: 'Registered nurse to inform the medical team, who will review and decide whether escalation is needed.'
+        response: 'Registered nurse to inform the medical team, who will urgently review and decide whether escalation is needed.'
     };
     if (score >= 1) return {
         level: 'Low',
